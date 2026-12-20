@@ -40,7 +40,18 @@ enum class HairStyle(val label: String) {
     BOB("Bob Cut"),
     BALD("Bald"),
     HIJAB("Headscarf"),
-    CAP("Baseball Cap")
+    CAP("Baseball Cap"),
+    AFRO("Afro"),
+    DREADS("Dreadlocks"),
+    BUZZ("Buzz Cut"),
+    SLICKED("Slicked Back"),
+    MESSY("Messy Shag"),
+    TWINTAILS("Twin Tails"),
+    BRAID("Side Braid"),
+    BUN("Top Bun"),
+    MOHAWK("Mohawk"),
+    SIDE_PART("Side Part"),
+    WAVY("Wavy Medium")
 }
 
 enum class FacialHairStyle(val label: String) {
@@ -48,8 +59,228 @@ enum class FacialHairStyle(val label: String) {
     MOUSTACHE("Moustache"),
     FULL_BEARD("Full Beard"),
     GOATEE("Goatee"),
-    STUBBLE("Stubble")
+    STUBBLE("Stubble"),
+    BIG_MUSTACHE("Handlebar"),
+    SIDEBURNS("Sideburns"),
+    LONG_BEARD("Wizard Beard"),
+    SOUL_PATCH("Soul Patch")
 }
+
+enum class GenderPresentation(val label: String) {
+    MALE("Male"),
+    FEMALE("Female"),
+    NEUTRAL("Neutral")
+}
+
+enum class AgeStage(
+    val label: String,
+    val headScaleMul: Float,
+    val eyeScaleMul: Float,
+    val bodyScaleMul: Float,
+    val defaultWrinkles: Boolean = false
+) {
+    BABY("Baby", 1.38f, 1.28f, 0.56f),
+    TODDLER("Toddler", 1.28f, 1.20f, 0.68f),
+    CHILD("Child", 1.16f, 1.12f, 0.80f),
+    PRETEEN("Pre-teen", 1.06f, 1.06f, 0.90f),
+    TEEN("Teen", 1.00f, 1.04f, 0.96f),
+    YOUNG_ADULT("Young Adult", 0.96f, 1.00f, 1.00f),
+    MIDDLE_AGED("Middle-aged", 0.96f, 0.95f, 1.02f, defaultWrinkles = true),
+    ELDERLY("Elderly", 0.98f, 0.90f, 0.95f, defaultWrinkles = true)
+}
+
+enum class HeadShape(val label: String) {
+    ROUND("Round"),
+    OVAL("Oval"),
+    SQUARE("Square"),
+    RECTANGULAR("Rectangular"),
+    TRIANGULAR("Triangular")
+}
+
+enum class EyeShape(val label: String) {
+    ROUND("Round"),
+    ALMOND("Almond"),
+    ANIME_BIG("Anime Big"),
+    SHARP("Sharp"),
+    DROOPY("Droopy"),
+    WIDE("Wide"),
+    NARROW("Narrow"),
+    SPARKLY("Sparkly Star")
+}
+
+enum class NoseStyle(val label: String) {
+    BUTTON("Button"),
+    ROUND("Round"),
+    POINTED("Pointed"),
+    WIDE("Wide"),
+    LONG("Long"),
+    TINY("Tiny Dot"),
+    AQUILINE("Aquiline"),
+    CARTOON_BIG("Cartoon Big")
+}
+
+enum class MouthBaseStyle(val label: String) {
+    CLASSIC("Classic"),
+    FULL_LIPS("Full Lips"),
+    THIN("Thin"),
+    SMALL_CUTE("Small Cute"),
+    WIDE("Wide"),
+    HEART("Heart Lips")
+}
+
+enum class EarStyle(val label: String) {
+    NORMAL("Normal"),
+    BIG("Big"),
+    SMALL("Small"),
+    POINTED_ELF("Elf Pointed"),
+    EARRINGS("Earrings"),
+    HEADPHONES("Headphones")
+}
+
+enum class BrowStyle(val label: String) {
+    NORMAL("Normal"),
+    THICK("Thick"),
+    THIN("Thin"),
+    ARCHED("Arched"),
+    BUSHY("Bushy"),
+    UNI_BROW("Uni-brow"),
+    SHORT("Short")
+}
+
+enum class BodyBuild(
+    val label: String,
+    val widthMul: Float,
+    val limbMul: Float,
+    val hipMul: Float
+) {
+    AVERAGE("Average", 1.00f, 1.00f, 1.00f),
+    SLIM("Slim", 0.84f, 0.86f, 0.90f),
+    ATHLETIC("Athletic", 1.14f, 1.10f, 0.96f),
+    BROAD("Broad", 1.28f, 1.18f, 1.08f),
+    CURVY("Curvy", 0.98f, 0.96f, 1.22f),
+    CHUBBY("Chubby", 1.34f, 1.20f, 1.28f),
+    TALL_LEAN("Tall Lean", 0.88f, 0.92f, 0.92f),
+    COMPACT("Compact", 1.08f, 1.04f, 1.06f)
+}
+
+enum class HeadAccessory(val label: String) {
+    NONE("None"),
+    SUNGLASSES("Sunglasses"),
+    GLASSES_ROUND("Round Glasses"),
+    GLASSES_SQUARE("Square Glasses"),
+    HAT_FEDORA("Fedora Hat"),
+    CROWN("Gold Crown"),
+    BEANIE("Beanie"),
+    BANDANA("Bandana"),
+    HEADBAND("Headband"),
+    BOW("Ribbon Bow"),
+    TURBAN("Turban"),
+    HELMET("Helmet"),
+    EARMUFFS("Earmuffs"),
+    HALO("Halo")
+}
+
+enum class NeckAccessory(val label: String) {
+    NONE("None"),
+    SCARF("Scarf"),
+    TIE("Necktie"),
+    BOW_TIE("Bow Tie"),
+    NECKLACE("Necklace"),
+    MEDAL("Gold Medal"),
+    CAPE("Hero Cape"),
+    COLLAR_FUR("Fur Collar")
+}
+
+enum class PantsStyle(val label: String) {
+    JEANS("Jeans"),
+    SHORTS("Shorts"),
+    SKIRT("Skirt"),
+    JOGGERS("Joggers"),
+    CARGO("Cargo"),
+    SUIT_PANTS("Suit Pants"),
+    LEGGINGS("Leggings"),
+    BOOTCUT("Bootcut"),
+    PAJAMA("Pajama Pants")
+}
+
+enum class ShoeStyle(val label: String) {
+    SNEAKERS("Sneakers"),
+    BOOTS("Boots"),
+    DRESS_SHOES("Dress Shoes"),
+    SANDALS("Sandals"),
+    HEELS("Heels"),
+    HIGH_TOPS("High-Tops"),
+    BAREFOOT("Barefoot"),
+    SLIPPERS("Slippers")
+}
+
+enum class OutfitStyle(val label: String) {
+    TSHIRT("T-Shirt"),
+    SHIRT_COLLAR("Collared Shirt"),
+    DRESS("Dress"),
+    JACKET("Jacket"),
+    HOODIE("Hoodie"),
+    SUIT("Business Suit"),
+    SPORTSWEAR("Sportswear"),
+    TRADITIONAL("Traditional Robe"),
+    COAT("Long Coat"),
+    FANTASY("Fantasy Tunic"),
+    FUTURISTIC("Futuristic Suit"),
+    SUPERHERO("Superhero"),
+    LAB_COAT("Lab Coat"),
+    CHEF("Chef Coat"),
+    DOCTOR("Doctor Scrubs"),
+    POLICE("Police Uniform"),
+    ASTRONAUT("Astronaut"),
+    NINJA("Ninja"),
+    PIRATE("Pirate"),
+    SCHOOL_UNIFORM("School Uniform"),
+    SWEATER("Knit Sweater"),
+    VEST("Formal Vest"),
+    PAJAMAS("Pajamas"),
+    ARMOR("Knight Armor"),
+    KIMONO("Kimono"),
+    ABAYA("Abaya"),
+    THOBE("Thobe")
+}
+
+enum class ShirtPattern(val label: String) {
+    SOLID("Solid"),
+    STRIPES("Stripes"),
+    DOTS("Dots"),
+    CHECKER("Checker"),
+    GRADIENT("Gradient"),
+    PLAID("Plaid"),
+    CAMO("Camo"),
+    STARS("Stars"),
+    HEARTS("Hearts"),
+    ZIGZAG("Zigzag"),
+    LOGO_BADGE("Emblem Badge")
+}
+
+data class CharacterTraits(
+    val gender: GenderPresentation = GenderPresentation.MALE,
+    val ageStage: AgeStage = AgeStage.YOUNG_ADULT,
+    val headShape: HeadShape = HeadShape.OVAL,
+    val outfitStyle: OutfitStyle = OutfitStyle.TSHIRT,
+    val shirtPattern: ShirtPattern = ShirtPattern.SOLID,
+    val hasEyelashes: Boolean = false,
+    val hasFreckles: Boolean = false,
+    val hasWrinkles: Boolean = false,
+    val hasScar: Boolean = false,
+    val hasSilverHairTint: Boolean = false,
+    val randomSeed: Long? = null,
+    val eyeShape: EyeShape = EyeShape.ROUND,
+    val noseStyle: NoseStyle = NoseStyle.ROUND,
+    val mouthBaseStyle: MouthBaseStyle = MouthBaseStyle.CLASSIC,
+    val earStyle: EarStyle = EarStyle.NORMAL,
+    val browStyle: BrowStyle = BrowStyle.NORMAL,
+    val bodyBuild: BodyBuild = BodyBuild.AVERAGE,
+    val headAccessory: HeadAccessory = HeadAccessory.NONE,
+    val neckAccessory: NeckAccessory = NeckAccessory.NONE,
+    val pantsStyle: PantsStyle = PantsStyle.JEANS,
+    val shoeStyle: ShoeStyle = ShoeStyle.SNEAKERS
+)
 
 enum class EasingCurve(val label: String) {
     LINEAR("Linear"),
@@ -328,6 +559,8 @@ data class SceneCharacterInstance(
     val y: Float = 0.78f,
     val scale: Float = 1.0f,
     val facingRight: Boolean = true,
+    val flipVertical: Boolean = false,
+    val isLocked: Boolean = false,
     val activeActionId: String = "act_idle_breathe",
     val activeExpressionId: String = "exp_smiling",
     val zOrder: Int = 1,
@@ -481,6 +714,13 @@ data class SceneModel(
     val autoDuckMusic: Boolean = true,
     val captionConfig: CaptionConfig = CaptionConfig(),
     val safeZoneGuide: SafeZoneGuide = SafeZoneGuide.NONE,
+    val showGrid: Boolean = false,
+    val gridSnap: Boolean = false,
+    val chromaKeyEnabled: Boolean = false,
+    val chromaKeyColorHex: Long = 0xFF00B140,
+    val chromaKeyTolerance: Float = 0.28f,
+    val chromaKeySoftness: Float = 0.10f,
+    val chromaKeySpill: Float = 0.35f,
     val camera: CameraState = CameraState(),
     val cameraKeyframes: List<CameraKeyframe> = emptyList(),
     val characters: List<SceneCharacterInstance> = emptyList(),
@@ -489,6 +729,9 @@ data class SceneModel(
     val dialogue: List<DialogueLine> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),
     val celFrames: List<CelFrame> = listOf(CelFrame(index = 0)),
+    val mutedTracks: Set<String> = emptySet(),
+    val lockedTracks: Set<String> = emptySet(),
+    val hiddenTracks: Set<String> = emptySet(),
     val updatedAt: Long = System.currentTimeMillis()
 )
 

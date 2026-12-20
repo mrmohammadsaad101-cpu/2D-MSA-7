@@ -30,10 +30,19 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -44,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -52,8 +62,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,9 +93,18 @@ import com.example.msa7.core.EasingCurve
 import com.example.msa7.core.FacialExpressionPreset
 import com.example.msa7.core.SceneModel
 
+private fun formatTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val mins = (safe / 60000L)
+    val secs = (safe % 60000L) / 1000L
+    val tenths = (safe % 1000L) / 100L
+    return "%02d:%02d.%d".format(mins, secs, tenths)
+}
+
 /**
  * Interactive zoomable multi-track NLE timeline strip:
- * Tracks: CAM keyframes, per-character Action clips, Dialogue lip-sync lines, Voiceover clips, Cel frames.
+ * Tracks: CAM keyframes, per-character Action clips, Dialogue lip-sync lines, VO, SFX, MUSIC, and CEL frames.
+ * Every track supports Mute (M), Lock (L), Hide (V) controls, and every item is selectable and editable.
  */
 @Composable
 fun ProNleTimeline(
@@ -90,22 +112,44 @@ fun ProNleTimeline(
     allCharacters: List<CharacterModel>,
     playheadMs: Long,
     isPlaying: Boolean,
-    selectedClipId: String?,
+    selection: TimelineSelection?,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
-    onSelectClip: (String?) -> Unit,
-    onAddCameraKey: () -> Unit
+    onSelect: (TimelineSelection?) -> Unit,
+    onAddCameraKey: () -> Unit,
+    onToggleMute: (String) -> Unit = {},
+    onToggleLock: (String) -> Unit = {},
+    onToggleHidden: (String) -> Unit = {},
+    onAdjustDuration: (Long) -> Unit = {}
 ) {
     var zoomFactor by remember { mutableFloatStateOf(1.0f) }
     val scrollState = rememberScrollState()
     val durSec = (scene.durationMs.coerceAtLeast(1000L) / 1000f)
-    val pxPerSec = 58f * zoomFactor
-    val trackContentW: Dp = (durSec * pxPerSec).coerceAtLeast(300f).dp
-    val labelColW = 54.dp
+    val pxPerSec = 60f * zoomFactor
+    val trackContentW: Dp = (durSec * pxPerSec).coerceAtLeast(280f).dp
+    val labelColW = 108.dp
+    val frameStepMs = (1000L / scene.fps.coerceAtLeast(12))
+
+    // Collect all notable timeline jump timestamps for Prev/Next navigation
+    val keyTimes = remember(scene.cameraKeyframes, scene.clips, scene.dialogue, scene.audioClips) {
+        (listOf(0L, scene.durationMs) +
+            scene.cameraKeyframes.map { it.timeMs } +
+            scene.clips.map { it.startMs } +
+            scene.dialogue.map { it.startMs } +
+            scene.audioClips.map { it.startMs }
+            ).distinct().sorted()
+    }
+
+    val voiceClips = scene.audioClips.filter { it.kind == AudioTrackKind.VOICE }
+    val sfxClips = scene.audioClips.filter { it.kind == AudioTrackKind.SFX }
+    val musicClips = scene.audioClips.filter { it.kind == AudioTrackKind.MUSIC }
+
+    val laneHeight = 26.dp
+    val laneSpacing = 3.dp
 
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            // Transport + Zoom Controls
+            // Row 1: Primary Transport + Scrubber + Timecode
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -126,81 +170,223 @@ fun ProNleTimeline(
                     valueRange = 0f..scene.durationMs.coerceAtLeast(1000L).toFloat(),
                     modifier = Modifier.weight(1f)
                 )
-                Icon(Icons.Rounded.ZoomIn, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        zoomFactor = when {
-                            zoomFactor < 1.2f -> 2.0f
-                            zoomFactor < 2.5f -> 3.2f
-                            else -> 1.0f
-                        }
-                    },
-                    label = { Text("${"%.0f".format(zoomFactor)}x", fontSize = 11.sp) },
-                    modifier = Modifier.padding(start = 4.dp)
+                Text(
+                    "${formatTimecode(playheadMs)} / ${formatTimecode(scene.durationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 6.dp)
                 )
+            }
+
+            // Row 2: Precision Nudge (-1f/+1f, -0.1s/+0.1s, Prev/Next Key, Zoom, Scene Duration)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val prev = keyTimes.lastOrNull { it < playheadMs - 40L } ?: 0L
+                            onSeek(prev)
+                        },
+                        label = { Text("Prev", fontSize = 10.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Keyframe", modifier = Modifier.size(14.dp)) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSeek((playheadMs - frameStepMs).coerceAtLeast(0L)) },
+                        label = { Text("-1f", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSeek((playheadMs + frameStepMs).coerceAtMost(scene.durationMs)) },
+                        label = { Text("+1f", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSeek((playheadMs - 100L).coerceAtLeast(0L)) },
+                        label = { Text("-0.1s", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSeek((playheadMs + 100L).coerceAtMost(scene.durationMs)) },
+                        label = { Text("+0.1s", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val next = keyTimes.firstOrNull { it > playheadMs + 40L } ?: scene.durationMs
+                            onSeek(next)
+                        },
+                        label = { Text("Next", fontSize = 10.sp) },
+                        trailingIcon = { Icon(Icons.Rounded.SkipNext, contentDescription = "Next Keyframe", modifier = Modifier.size(14.dp)) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onAdjustDuration(-2000L) },
+                        label = { Text("-2s Len", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onAdjustDuration(2000L) },
+                        label = { Text("+2s Len", fontSize = 10.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = zoomFactor > 1.2f,
+                        onClick = {
+                            zoomFactor = when {
+                                zoomFactor < 1.2f -> 2.0f
+                                zoomFactor < 2.5f -> 3.6f
+                                else -> 1.0f
+                            }
+                        },
+                        label = { Text("${"%.0f".format(zoomFactor)}x", fontSize = 10.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = "Cycle Zoom", modifier = Modifier.size(14.dp)) }
+                    )
+                }
             }
 
             // Multi-Track Ruler & Lanes
             Row(modifier = Modifier.fillMaxWidth()) {
-                // Fixed Track Header Labels
-                Column(modifier = Modifier.width(labelColW), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        modifier = Modifier.height(22.dp).fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.Videocam,
-                            contentDescription = "Add camera keyframe",
-                            tint = Color(0xFFFACC15),
-                            modifier = Modifier.size(14.dp).clickable { onAddCameraKey() }
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text("CAM", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFFFACC15))
-                    }
+                // Fixed Track Header Column with M / L / V Toggles
+                Column(modifier = Modifier.width(labelColW), verticalArrangement = Arrangement.spacedBy(laneSpacing)) {
+                    TrackHeaderRow(
+                        label = "CAM",
+                        color = Color(0xFFFACC15),
+                        trackKey = "CAM",
+                        height = laneHeight,
+                        muted = false,
+                        locked = "CAM" in scene.lockedTracks,
+                        hidden = "CAM" in scene.hiddenTracks,
+                        showMute = false,
+                        showHide = false,
+                        onLabelClick = onAddCameraKey,
+                        onToggleMute = { onToggleMute("CAM") },
+                        onToggleLock = { onToggleLock("CAM") },
+                        onToggleHidden = { onToggleHidden("CAM") }
+                    )
                     scene.characters.forEach { inst ->
+                        val tKey = "CHAR:${inst.characterId}"
                         val name = allCharacters.firstOrNull { it.id == inst.characterId }?.name?.take(6) ?: "Char"
-                        Box(modifier = Modifier.height(24.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        TrackHeaderRow(
+                            label = name,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            trackKey = tKey,
+                            height = laneHeight,
+                            muted = tKey in scene.mutedTracks,
+                            locked = tKey in scene.lockedTracks,
+                            hidden = tKey in scene.hiddenTracks,
+                            onToggleMute = { onToggleMute(tKey) },
+                            onToggleLock = { onToggleLock(tKey) },
+                            onToggleHidden = { onToggleHidden(tKey) }
+                        )
                     }
                     if (scene.dialogue.isNotEmpty()) {
-                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            Text("DLG", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
-                        }
+                        TrackHeaderRow(
+                            label = "DLG",
+                            color = Color(0xFF22D3EE),
+                            trackKey = "DLG",
+                            height = laneHeight,
+                            muted = "DLG" in scene.mutedTracks,
+                            locked = "DLG" in scene.lockedTracks,
+                            hidden = "DLG" in scene.hiddenTracks,
+                            onToggleMute = { onToggleMute("DLG") },
+                            onToggleLock = { onToggleLock("DLG") },
+                            onToggleHidden = { onToggleHidden("DLG") }
+                        )
                     }
-                    val voiceClips = scene.audioClips.filter { it.kind == AudioTrackKind.VOICE }
-                    val sfxClips = scene.audioClips.filter { it.kind == AudioTrackKind.SFX }
-                    val musicClips = scene.audioClips.filter { it.kind == AudioTrackKind.MUSIC }
                     if (voiceClips.isNotEmpty()) {
-                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            Text("VO", style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
-                        }
+                        TrackHeaderRow(
+                            label = "VO",
+                            color = Color(0xFF34D399),
+                            trackKey = "VO",
+                            height = laneHeight,
+                            muted = "VO" in scene.mutedTracks,
+                            locked = "VO" in scene.lockedTracks,
+                            hidden = false,
+                            showHide = false,
+                            onToggleMute = { onToggleMute("VO") },
+                            onToggleLock = { onToggleLock("VO") },
+                            onToggleHidden = {}
+                        )
                     }
                     if (sfxClips.isNotEmpty()) {
-                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            Text("SFX", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFBBF24))
-                        }
+                        TrackHeaderRow(
+                            label = "SFX",
+                            color = Color(0xFFFBBF24),
+                            trackKey = "SFX",
+                            height = laneHeight,
+                            muted = "SFX" in scene.mutedTracks,
+                            locked = "SFX" in scene.lockedTracks,
+                            hidden = false,
+                            showHide = false,
+                            onToggleMute = { onToggleMute("SFX") },
+                            onToggleLock = { onToggleLock("SFX") },
+                            onToggleHidden = {}
+                        )
                     }
                     if (musicClips.isNotEmpty()) {
-                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            Text("MUS", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA78BFA))
-                        }
+                        TrackHeaderRow(
+                            label = "MUS",
+                            color = Color(0xFFA78BFA),
+                            trackKey = "MUS",
+                            height = laneHeight,
+                            muted = "MUS" in scene.mutedTracks,
+                            locked = "MUS" in scene.lockedTracks,
+                            hidden = false,
+                            showHide = false,
+                            onToggleMute = { onToggleMute("MUS") },
+                            onToggleLock = { onToggleLock("MUS") },
+                            onToggleHidden = {}
+                        )
+                    }
+                    if (scene.celFrames.isNotEmpty()) {
+                        TrackHeaderRow(
+                            label = "CEL",
+                            color = Color(0xFFFB7185),
+                            trackKey = "CEL",
+                            height = laneHeight,
+                            muted = false,
+                            locked = "CEL" in scene.lockedTracks,
+                            hidden = "CEL" in scene.hiddenTracks,
+                            showMute = false,
+                            onToggleMute = {},
+                            onToggleLock = { onToggleLock("CEL") },
+                            onToggleHidden = { onToggleHidden("CEL") }
+                        )
                     }
                 }
 
                 // Horizontally Scrollable Track Lanes
                 Box(modifier = Modifier.weight(1f).horizontalScroll(scrollState)) {
-                    Column(modifier = Modifier.width(trackContentW), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = Modifier.width(trackContentW), verticalArrangement = Arrangement.spacedBy(laneSpacing)) {
                         // CAM Keyframe Track
+                        val camLocked = "CAM" in scene.lockedTracks
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(22.dp)
+                                .height(laneHeight)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF1A1F2C))
+                                .background(if (camLocked) Color(0xFF201E17) else Color(0xFF1A1F2C))
                         ) {
-                            // Second ticks
                             val totalS = durSec.toInt()
                             for (sec in 0..totalS) {
                                 val xDp = (sec * pxPerSec).dp
@@ -215,47 +401,56 @@ fun ProNleTimeline(
                                 Text(
                                     "${sec}s",
                                     fontSize = 8.sp,
-                                    color = Color.White.copy(alpha = 0.5f),
+                                    color = Color.White.copy(alpha = 0.55f),
                                     modifier = Modifier.offset(x = xDp + 2.dp, y = 1.dp)
                                 )
                             }
                             scene.cameraKeyframes.forEach { kf ->
                                 val xDp = ((kf.timeMs / 1000f) * pxPerSec).dp
+                                val isSel = selection is TimelineSelection.CameraKey && selection.id == kf.id
                                 Box(
                                     modifier = Modifier
-                                        .offset(x = xDp - 5.dp, y = 5.dp)
-                                        .size(12.dp)
+                                        .offset(x = xDp - 6.dp, y = 5.dp)
+                                        .size(15.dp)
                                         .clip(RoundedCornerShape(3.dp))
-                                        .background(Color(0xFFFACC15))
-                                        .border(1.dp, Color.Black, RoundedCornerShape(3.dp))
-                                        .clickable { onSeek(kf.timeMs) }
+                                        .background(if (isSel) Color.White else Color(0xFFFACC15))
+                                        .border(if (isSel) 2.dp else 1.dp, if (isSel) Color(0xFFFACC15) else Color.Black, RoundedCornerShape(3.dp))
+                                        .clickable {
+                                            onSelect(if (isSel) null else TimelineSelection.CameraKey(kf.id))
+                                            onSeek(kf.timeMs)
+                                        }
+                                        .semantics { contentDescription = "Camera Keyframe ${kf.state.shotLabel}" }
                                 )
                             }
                         }
 
                         // Character Clip Tracks
                         scene.characters.forEach { inst ->
+                            val tKey = "CHAR:${inst.characterId}"
+                            val isHidden = tKey in scene.hiddenTracks
+                            val isLocked = tKey in scene.lockedTracks
                             val charClips = scene.clips.filter { it.characterId == inst.characterId }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(24.dp)
+                                    .height(laneHeight)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF151924))
+                                    .background(if (isHidden) Color(0xFF101218) else if (isLocked) Color(0xFF1D1C22) else Color(0xFF151924))
                             ) {
                                 charClips.forEach { clip ->
                                     val xDp = ((clip.startMs / 1000f) * pxPerSec).dp
-                                    val wDp = (((clip.endMs - clip.startMs).coerceAtLeast(250L) / 1000f) * pxPerSec).dp.coerceAtLeast(28.dp)
-                                    val isSelected = clip.id == selectedClipId
+                                    val wDp = (((clip.endMs - clip.startMs).coerceAtLeast(250L) / 1000f) * pxPerSec).dp.coerceAtLeast(30.dp)
+                                    val isSelected = selection is TimelineSelection.CharacterClip && selection.id == clip.id
                                     val isCurrent = playheadMs in clip.startMs..clip.endMs
                                     Box(
                                         modifier = Modifier
                                             .offset(x = xDp)
                                             .width(wDp)
-                                            .height(24.dp)
+                                            .height(laneHeight)
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(
                                                 when {
+                                                    isHidden -> Color(0xFF1F2430)
                                                     isSelected -> MaterialTheme.colorScheme.primary
                                                     isCurrent -> MaterialTheme.colorScheme.primaryContainer
                                                     else -> Color(0xFF283248)
@@ -267,7 +462,7 @@ fun ProNleTimeline(
                                                 shape = RoundedCornerShape(5.dp)
                                             )
                                             .clickable {
-                                                onSelectClip(if (isSelected) null else clip.id)
+                                                onSelect(if (isSelected) null else TimelineSelection.CharacterClip(clip.id))
                                                 onSeek(clip.startMs)
                                             }
                                             .padding(horizontal = 4.dp),
@@ -278,7 +473,7 @@ fun ProNleTimeline(
                                             fontSize = 9.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            color = if (isSelected) Color.Black else Color.White,
+                                            color = if (isSelected) Color.Black else if (isHidden) Color.Gray else Color.White,
                                             fontWeight = FontWeight.Medium
                                         )
                                     }
@@ -288,56 +483,122 @@ fun ProNleTimeline(
 
                         // Dialogue Lip-Sync Track
                         if (scene.dialogue.isNotEmpty()) {
+                            val dlgMuted = "DLG" in scene.mutedTracks
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(20.dp)
+                                    .height(laneHeight)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(Color(0xFF102029))
                             ) {
                                 scene.dialogue.forEach { dl ->
                                     val xDp = ((dl.startMs / 1000f) * pxPerSec).dp
-                                    val wDp = ((dl.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(24.dp)
+                                    val wDp = ((dl.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(28.dp)
+                                    val isSel = selection is TimelineSelection.DialogueItem && selection.id == dl.id
                                     Box(
                                         modifier = Modifier
                                             .offset(x = xDp)
                                             .width(wDp)
-                                            .height(20.dp)
+                                            .height(laneHeight)
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(Color(0xFF0E7490))
-                                            .clickable { onSeek(dl.startMs) }
-                                            .padding(horizontal = 3.dp),
+                                            .background(if (dlgMuted) Color(0xFF2B3E44) else if (isSel) Color(0xFF22D3EE) else Color(0xFF0E7490))
+                                            .border(if (isSel) 2.dp else 0.dp, Color.White, RoundedCornerShape(4.dp))
+                                            .clickable {
+                                                onSelect(if (isSel) null else TimelineSelection.DialogueItem(dl.id))
+                                                onSeek(dl.startMs)
+                                            }
+                                            .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
-                                        Text(dl.text, fontSize = 8.sp, maxLines = 1, color = Color.White, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            dl.text,
+                                            fontSize = 8.sp,
+                                            maxLines = 1,
+                                            color = if (isSel) Color.Black else Color.White,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Separate VO, SFX, and MUSIC Waveform Tracks
-                        val voiceClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.VOICE }
-                        val sfxClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.SFX }
-                        val musicClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.MUSIC }
-                        if (voiceClipsLane.isNotEmpty()) {
-                            AudioLaneRow(voiceClipsLane, pxPerSec, Color(0xFF0F261F), Color(0xFF047857), onSeek)
+                        // VO, SFX, and MUSIC Waveform Tracks
+                        if (voiceClips.isNotEmpty()) {
+                            AudioLaneRow(
+                                voiceClips, pxPerSec, laneHeight, Color(0xFF0F261F), Color(0xFF047857),
+                                muted = "VO" in scene.mutedTracks, selection = selection,
+                                onSelect = onSelect, onSeek = onSeek
+                            )
                         }
-                        if (sfxClipsLane.isNotEmpty()) {
-                            AudioLaneRow(sfxClipsLane, pxPerSec, Color(0xFF281E0B), Color(0xFFB45309), onSeek)
+                        if (sfxClips.isNotEmpty()) {
+                            AudioLaneRow(
+                                sfxClips, pxPerSec, laneHeight, Color(0xFF281E0B), Color(0xFFB45309),
+                                muted = "SFX" in scene.mutedTracks, selection = selection,
+                                onSelect = onSelect, onSeek = onSeek
+                            )
                         }
-                        if (musicClipsLane.isNotEmpty()) {
-                            AudioLaneRow(musicClipsLane, pxPerSec, Color(0xFF1F1634), Color(0xFF6D28D9), onSeek)
+                        if (musicClips.isNotEmpty()) {
+                            AudioLaneRow(
+                                musicClips, pxPerSec, laneHeight, Color(0xFF1F1634), Color(0xFF6D28D9),
+                                muted = "MUS" in scene.mutedTracks, selection = selection,
+                                onSelect = onSelect, onSeek = onSeek
+                            )
+                        }
+
+                        // Dedicated CEL Frame Lane
+                        if (scene.celFrames.isNotEmpty()) {
+                            val celHidden = "CEL" in scene.hiddenTracks
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(laneHeight)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF23131A))
+                            ) {
+                                var cursorMs = 0L
+                                scene.celFrames.forEachIndexed { idx, frame ->
+                                    val holdMs = (frame.exposure.coerceAtLeast(1) * frameStepMs)
+                                    val xDp = ((cursorMs / 1000f) * pxPerSec).dp
+                                    val wDp = ((holdMs / 1000f) * pxPerSec).dp.coerceAtLeast(24.dp)
+                                    val isSel = selection is TimelineSelection.CelItem && selection.index == idx
+                                    val targetMs = cursorMs.coerceAtMost(scene.durationMs)
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = xDp)
+                                            .width(wDp)
+                                            .height(laneHeight)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (celHidden) Color(0xFF33292E) else if (isSel) Color(0xFFFB7185) else Color(0xFF9F1239))
+                                            .border(if (isSel) 2.dp else 1.dp, if (isSel) Color.White else Color.Black.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                                            .clickable {
+                                                onSelect(if (isSel) null else TimelineSelection.CelItem(idx))
+                                                onSeek(targetMs)
+                                            }
+                                            .padding(horizontal = 3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "F${idx + 1}",
+                                            fontSize = 8.sp,
+                                            color = if (isSel) Color.Black else Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    cursorMs += holdMs
+                                }
+                            }
                         }
                     }
 
                     // Live Playhead Hairline
                     val phX = ((playheadMs / 1000f) * pxPerSec).dp
-                    val audioLaneCount = listOf(
-                        scene.audioClips.any { it.kind == AudioTrackKind.VOICE },
-                        scene.audioClips.any { it.kind == AudioTrackKind.SFX },
-                        scene.audioClips.any { it.kind == AudioTrackKind.MUSIC }
-                    ).count { it }
-                    val totalH = (24 + scene.characters.size * 27 + (if (scene.dialogue.isNotEmpty()) 23 else 0) + audioLaneCount * 23).dp
+                    val laneCount = 1 + scene.characters.size +
+                        (if (scene.dialogue.isNotEmpty()) 1 else 0) +
+                        (if (voiceClips.isNotEmpty()) 1 else 0) +
+                        (if (sfxClips.isNotEmpty()) 1 else 0) +
+                        (if (musicClips.isNotEmpty()) 1 else 0) +
+                        (if (scene.celFrames.isNotEmpty()) 1 else 0)
+                    val totalH = (laneCount * 29).dp
                     Box(
                         modifier = Modifier
                             .offset(x = phX)
@@ -348,6 +609,94 @@ fun ProNleTimeline(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackHeaderRow(
+    label: String,
+    color: Color,
+    trackKey: String,
+    height: Dp,
+    muted: Boolean,
+    locked: Boolean,
+    hidden: Boolean,
+    showMute: Boolean = true,
+    showHide: Boolean = true,
+    onLabelClick: (() -> Unit)? = null,
+    onToggleMute: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleHidden: () -> Unit
+) {
+    Row(
+        modifier = Modifier.height(height).fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (hidden || muted) color.copy(alpha = 0.45f) else color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .let { mod -> if (onLabelClick != null) mod.clickable { onLabelClick() } else mod }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showMute) {
+                MiniTrackToggle(
+                    active = muted,
+                    activeColor = Color(0xFFF43F5E),
+                    label = "M",
+                    contentDesc = "Mute $trackKey",
+                    onClick = onToggleMute
+                )
+            }
+            MiniTrackToggle(
+                active = locked,
+                activeColor = Color(0xFFFACC15),
+                label = "L",
+                contentDesc = "Lock $trackKey",
+                onClick = onToggleLock
+            )
+            if (showHide) {
+                MiniTrackToggle(
+                    active = hidden,
+                    activeColor = Color(0xFF94A3B8),
+                    label = "H",
+                    contentDesc = "Hide $trackKey",
+                    onClick = onToggleHidden
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniTrackToggle(
+    active: Boolean,
+    activeColor: Color,
+    label: String,
+    contentDesc: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(18.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (active) activeColor else Color(0xFF1F2937))
+            .clickable { onClick() }
+            .semantics { contentDescription = contentDesc },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (active) Color.Black else Color.White.copy(alpha = 0.72f)
+        )
     }
 }
 
@@ -366,8 +715,22 @@ fun ClipInspectorCard(
     onSplit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isLocked: Boolean = false
 ) {
+    var actionQuery by remember { mutableStateOf("") }
+    var exprQuery by remember { mutableStateOf("") }
+    val filteredActions = remember(actions, actionQuery) {
+        if (actionQuery.isBlank()) actions else actions.filter {
+            it.name.contains(actionQuery, true) || it.category.label.contains(actionQuery, true)
+        }
+    }
+    val filteredExprs = remember(expressions, exprQuery) {
+        if (exprQuery.isBlank()) expressions else expressions.filter {
+            it.name.contains(exprQuery, true) || it.category.label.contains(exprQuery, true)
+        }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
         shape = RoundedCornerShape(14.dp),
@@ -379,27 +742,26 @@ fun ClipInspectorCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
                     Text("Clip Inspector • $characterName", style = MaterialTheme.typography.titleMedium)
-                    Text("${"%.1f".format(clip.startMs / 1000f)}s → ${"%.1f".format(clip.endMs / 1000f)}s (${clip.easing.label})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "${"%.1f".format(clip.startMs / 1000f)}s → ${"%.1f".format(clip.endMs / 1000f)}s (${clip.easing.label})${if (isLocked) " • LOCKED" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close Inspector") }
             }
 
-            // Quick NLE Actions Row
+            if (isLocked) {
+                Text("Unlock this character track (L) in the timeline header to edit clips.", style = MaterialTheme.typography.bodySmall)
+                return@Column
+            }
+
+            // Quick NLE Actions Row (with fine -0.1s/+0.1s nudge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item {
-                    OutlinedButton(onClick = { onShift(-500L) }) {
-                        Icon(Icons.Rounded.FastRewind, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("-0.5s")
-                    }
-                }
-                item {
-                    OutlinedButton(onClick = { onShift(500L) }) {
-                        Icon(Icons.Rounded.FastForward, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("+0.5s")
-                    }
-                }
+                item { OutlinedButton(onClick = { onShift(-500L) }) { Text("-0.5s") } }
+                item { OutlinedButton(onClick = { onShift(-100L) }) { Text("-0.1s") } }
+                item { OutlinedButton(onClick = { onShift(100L) }) { Text("+0.1s") } }
+                item { OutlinedButton(onClick = { onShift(500L) }) { Text("+0.5s") } }
                 item {
                     OutlinedButton(onClick = onSplit, modifier = Modifier.testTag("split_clip_button")) {
                         Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -518,10 +880,21 @@ fun ClipInspectorCard(
                 }
             }
 
-            // Quick Action Swap
-            Text("Swap Action", style = MaterialTheme.typography.labelMedium)
+            LabeledSlider("Travel Start X", clip.startX, 0.08f..0.92f, { x -> onUpdate { c -> c.copy(startX = x) } }, "${(clip.startX * 100).toInt()}%")
+            LabeledSlider("Travel End X", clip.endX, 0.08f..0.92f, { x -> onUpdate { c -> c.copy(endX = x) } }, "${(clip.endX * 100).toInt()}%")
+
+            // Full Searchable Action Swap (no truncation!)
+            Text("Swap Action (${filteredActions.size}/${actions.size})", style = MaterialTheme.typography.labelMedium)
+            OutlinedTextField(
+                value = actionQuery,
+                onValueChange = { actionQuery = it },
+                placeholder = { Text("Filter all ${actions.size} actions…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(actions.take(20), key = { it.id }) { a ->
+                items(filteredActions, key = { it.id }) { a ->
                     FilterChip(
                         selected = clip.actionId == a.id,
                         onClick = { onUpdate { it.copy(actionId = a.id) } },
@@ -530,10 +903,18 @@ fun ClipInspectorCard(
                 }
             }
 
-            // Quick Expression Swap
-            Text("Swap Expression", style = MaterialTheme.typography.labelMedium)
+            // Full Searchable Expression Swap (no truncation!)
+            Text("Swap Expression (${filteredExprs.size}/${expressions.size})", style = MaterialTheme.typography.labelMedium)
+            OutlinedTextField(
+                value = exprQuery,
+                onValueChange = { exprQuery = it },
+                placeholder = { Text("Filter all ${expressions.size} expressions…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(expressions.take(20), key = { it.id }) { e ->
+                items(filteredExprs, key = { it.id }) { e ->
                     FilterChip(
                         selected = clip.expressionId == e.id,
                         onClick = { onUpdate { it.copy(expressionId = e.id) } },
@@ -619,32 +1000,47 @@ fun ContinuityQaDialog(
 private fun AudioLaneRow(
     clips: List<com.example.msa7.core.AudioClip>,
     pxPerSec: Float,
+    height: Dp,
     bgColor: Color,
     barColor: Color,
+    muted: Boolean,
+    selection: TimelineSelection?,
+    onSelect: (TimelineSelection?) -> Unit,
     onSeek: (Long) -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(20.dp)
+            .height(height)
             .clip(RoundedCornerShape(4.dp))
             .background(bgColor)
     ) {
         clips.forEach { ac ->
             val xDp = ((ac.startMs / 1000f) * pxPerSec).dp
-            val wDp = ((ac.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(24.dp)
+            val wDp = ((ac.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(28.dp)
+            val isSel = selection is TimelineSelection.AudioItem && selection.id == ac.id
             Box(
                 modifier = Modifier
                     .offset(x = xDp)
                     .width(wDp)
-                    .height(20.dp)
+                    .height(height)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(barColor)
-                    .clickable { onSeek(ac.startMs) }
-                    .padding(horizontal = 3.dp),
+                    .background(if (muted) Color(0xFF374151) else barColor)
+                    .border(if (isSel) 2.dp else 0.dp, Color.White, RoundedCornerShape(4.dp))
+                    .clickable {
+                        onSelect(if (isSel) null else TimelineSelection.AudioItem(ac.id))
+                        onSeek(ac.startMs)
+                    }
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                Text(ac.label, fontSize = 8.sp, maxLines = 1, color = Color.White, overflow = TextOverflow.Ellipsis)
+                Text(
+                    ac.label,
+                    fontSize = 8.sp,
+                    maxLines = 1,
+                    color = if (muted) Color.White.copy(alpha = 0.5f) else Color.White,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
