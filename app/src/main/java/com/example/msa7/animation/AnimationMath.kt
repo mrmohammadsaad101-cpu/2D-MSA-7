@@ -1,5 +1,6 @@
 package com.example.msa7.animation
 
+import com.example.msa7.core.BonePose
 import com.example.msa7.core.CameraKeyframe
 import com.example.msa7.core.CameraState
 import com.example.msa7.core.EasingCurve
@@ -150,6 +151,70 @@ object AnimationMath {
         val ox = sin(timeMs * 0.085f) * k
         val oy = cos(timeMs * 0.112f) * k
         return state.copy(panX = state.panX + ox, panY = state.panY + oy)
+    }
+
+    /**
+     * Sample normalized (x, y) coordinates along any [EasingCurve] for live visual graph rendering.
+     */
+    fun sampleCurvePoints(curve: EasingCurve, steps: Int = 36): List<Pair<Float, Float>> {
+        val count = steps.coerceAtLeast(8)
+        return List(count + 1) { i ->
+            val x = i.toFloat() / count.toFloat()
+            val y = applyEasing(x, curve)
+            x to y
+        }
+    }
+
+    /**
+     * Applies classic 2D animation principles (anticipation recoil, overshoot settle,
+     * and volume-preserving squash-and-stretch) onto a solved [BonePose].
+     */
+    fun applyCartoonMotionModifiers(
+        pose: BonePose,
+        rawT: Float,
+        anticipation: Float,
+        overshoot: Float,
+        squashStretch: Float
+    ): BonePose {
+        if (anticipation <= 0.01f && overshoot <= 0.01f && squashStretch <= 0.01f) return pose
+        val t = rawT.coerceIn(0f, 1f)
+        var extraSpine = 0f
+        var extraY = 0f
+        var sx = pose.squashX
+        var sy = pose.squashY
+
+        // 1) Anticipation wind-up in the first 18% of the clip
+        if (anticipation > 0.01f && t < 0.2f) {
+            val p = sin((t / 0.2f) * PI.toFloat())
+            extraSpine -= 14f * anticipation * p
+            extraY += 10f * anticipation * p
+            sx *= (1f + 0.14f * anticipation * p)
+            sy *= (1f - 0.12f * anticipation * p)
+        }
+
+        // 2) Follow-through / overshoot settle in the final 28%
+        if (overshoot > 0.01f && t > 0.72f) {
+            val u = ((t - 0.72f) / 0.28f).coerceIn(0f, 1f)
+            val wobble = sin(u * PI.toFloat() * 2.2f) * (1f - u)
+            extraSpine += 15f * overshoot * wobble
+            sx *= (1f - 0.10f * overshoot * wobble)
+            sy *= (1f + 0.10f * overshoot * wobble)
+        }
+
+        // 3) Mid-action squash & stretch energy impulse
+        if (squashStretch > 0.01f) {
+            val pulse = sin(t * PI.toFloat() * 2f)
+            val k = 0.16f * squashStretch * pulse
+            sx *= (1f - k)
+            sy *= (1f + k)
+        }
+
+        return pose.copy(
+            rootY = pose.rootY + extraY,
+            spineAngle = pose.spineAngle + extraSpine,
+            squashX = sx.coerceIn(0.65f, 1.45f),
+            squashY = sy.coerceIn(0.65f, 1.45f)
+        )
     }
 
     /**

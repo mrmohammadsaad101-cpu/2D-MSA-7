@@ -14,6 +14,10 @@ import com.example.msa7.audio.LipSyncEngine
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
+import com.example.msa7.core.CameraState
+import com.example.msa7.core.CaptionConfig
+import com.example.msa7.core.CaptionPosition
+import com.example.msa7.core.CaptionStyle
 import com.example.msa7.core.CelFrame
 import com.example.msa7.core.CharacterModel
 import com.example.msa7.core.CharacterViewAngle
@@ -23,6 +27,7 @@ import com.example.msa7.core.FacialExpressionPreset
 import com.example.msa7.core.FacialHairStyle
 import com.example.msa7.core.HairStyle
 import com.example.msa7.core.PropKind
+import com.example.msa7.core.SafeZoneGuide
 import com.example.msa7.core.SceneCharacterInstance
 import com.example.msa7.core.SceneModel
 import com.example.msa7.core.SceneProp
@@ -78,7 +83,8 @@ object AnimationRenderer {
         renderTitleCard: String? = null,
         renderOutroCard: String? = null,
         sceneTransitionInProgress: Float? = null,
-        sceneTransitionOutProgress: Float? = null
+        sceneTransitionOutProgress: Float? = null,
+        showSafeZoneGuide: Boolean = false
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -86,13 +92,17 @@ object AnimationRenderer {
 
         // Multi-keyframe interpolated camera rig + screen shake impulse
         val cam = AnimationMath.evaluateCamera(scene.camera, scene.cameraKeyframes, timeMs)
+        val isChromaBg = background?.category?.equals("Chroma", ignoreCase = true) == true ||
+            (background != null && background.topColorHex == background.bottomColorHex && backgroundBitmap == null)
+        val effectiveParallax = if (isChromaBg) 0f else scene.parallaxDepth.coerceIn(0f, 1f)
+
         canvas.translate(w / 2f, h / 2f)
         canvas.rotate(cam.rotation)
         canvas.scale(cam.zoom, cam.zoom)
         canvas.translate(-w / 2f - cam.panX * w, -h / 2f - cam.panY * h)
 
-        // 1. Background layer
-        drawBackground(canvas, w, h, background, backgroundBitmap)
+        // 1. Multiplane Parallax Background layer (pure uniform flat fill for chroma green/blue screens)
+        drawBackground(canvas, w, h, background, backgroundBitmap, cam, effectiveParallax)
 
         // 2. Unattached background/stage props
         scene.props.filter { it.attachedCharacterId == null }.forEach { prop ->
@@ -199,7 +209,19 @@ object AnimationRenderer {
                 }
             }
 
-            val pose = blendedPose
+            val pose = if (activeClip != null && inst.manualPoseOverride == null) {
+                val clipDur = (activeClip.endMs - activeClip.startMs).coerceAtLeast(1L).toFloat()
+                val rawFrac = ((timeMs - activeClip.startMs).toFloat() / clipDur).coerceIn(0f, 1f)
+                AnimationMath.applyCartoonMotionModifiers(
+                    pose = blendedPose,
+                    rawT = rawFrac,
+                    anticipation = activeClip.anticipation,
+                    overshoot = activeClip.overshoot,
+                    squashStretch = activeClip.squashStretch
+                )
+            } else {
+                blendedPose
+            }
 
             // Apply automatic lip-sync mouth modulation: recorded waveform priority, then bilingual phoneme-to-viseme engine
             val isSpeakingDialogue = activeDialogue?.characterId == inst.characterId
@@ -305,6 +327,11 @@ object AnimationRenderer {
         // 5. Weather / Cartoon VFX
         drawWeatherFx(canvas, w, h, scene.weatherFx, timeMs)
 
+        // 5b. Subtle Foreground Parallax Framing Vignette (moves faster than camera pan; skipped on chroma screens)
+        if (!isChromaBg && effectiveParallax > 0.08f && (abs(cam.panX) > 0.01f || cam.zoom > 1.05f)) {
+            drawParallaxForegroundSilhouettes(canvas, w, h, cam, effectiveParallax)
+        }
+
         canvas.restore()
 
         // 6. Lighting Atmosphere Overlay (screen space)
@@ -318,24 +345,10 @@ object AnimationRenderer {
             }
         }
 
-        // 7. Subtitles / Dialogue Bubble
-        if (showSubtitle && activeDialogue != null && activeDialogue.text.isNotBlank()) {
+        // 7. Styled Auto-Captions / Kinetic Karaoke Subtitles (rendered identically in preview & MP4 export)
+        if (showSubtitle && activeDialogue != null && activeDialogue.text.isNotBlank() && scene.captionConfig.style != CaptionStyle.NONE) {
             val speakerName = allCharacters.firstOrNull { it.id == activeDialogue.characterId }?.name ?: ""
-            val subText = if (speakerName.isNotBlank()) "$speakerName: ${activeDialogue.text}" else activeDialogue.text
-            val fontSize = (h * 0.044f).coerceIn(18f, 44f)
-            textPaint.textSize = fontSize
-            val padX = fontSize * 0.9f
-            val textW = textPaint.measureText(subText).coerceAtMost(w * 0.88f)
-            val boxH = fontSize * 1.65f
-            val boxTop = h - boxH - h * 0.06f
-            fillPaint.color = Color.argb(195, 14, 17, 23)
-            canvas.drawRoundRect(
-                RectF(w / 2f - textW / 2f - padX, boxTop, w / 2f + textW / 2f + padX, boxTop + boxH),
-                boxH * 0.25f, boxH * 0.25f, fillPaint
-            )
-            fillPaint.color = Color.WHITE
-            textPaint.color = Color.WHITE
-            canvas.drawText(subText, w / 2f, boxTop + boxH * 0.66f, textPaint)
+            drawStyledCaption(canvas, w, h, activeDialogue, speakerName, timeMs, scene.captionConfig)
         }
 
         // 8. Optional Export Title Card
@@ -369,6 +382,11 @@ object AnimationRenderer {
         }
         sceneTransitionOutProgress?.let { p ->
             renderTransitionOverlay(canvas, w, h, scene.transition, p.coerceIn(0f, 1f))
+        }
+
+        // 11. Preview-only Vertical / Broadcast Safe-Zone Guides (never burned into exported videos)
+        if (showSafeZoneGuide && scene.safeZoneGuide != SafeZoneGuide.NONE) {
+            drawSafeZoneGuide(canvas, w, h, scene.safeZoneGuide)
         }
     }
 
@@ -457,32 +475,252 @@ object AnimationRenderer {
         if (showRig) drawRigOverlay(canvas, joints, isSelected = true)
     }
 
-    private fun drawBackground(canvas: Canvas, w: Float, h: Float, bg: BackgroundAsset?, bmp: Bitmap?) {
+    private fun drawBackground(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        bg: BackgroundAsset?,
+        bmp: Bitmap?,
+        cam: CameraState,
+        parallaxDepth: Float
+    ) {
+        val top = (bg?.topColorHex ?: 0xFF1E293BL).toInt()
+        val bot = (bg?.bottomColorHex ?: 0xFF334155L).toInt()
+        val isFlatSolid = bmp == null && (top == bot || bg?.category?.equals("Chroma", ignoreCase = true) == true)
+        if (isFlatSolid) {
+            // Pure flat chroma key screen: 100% uniform, zero gradients/horizon/parallax
+            fillPaint.shader = null
+            fillPaint.color = top
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+            return
+        }
+
         if (bmp != null) {
+            val overscale = 1f + parallaxDepth * 0.16f
+            val shiftX = -cam.panX * w * (0.28f * parallaxDepth)
+            val shiftY = -cam.panY * h * (0.14f * parallaxDepth)
             val srcRatio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1)
             val dstRatio = w / h.coerceAtLeast(1f)
-            val dst = if (srcRatio > dstRatio) {
-                val drawW = h * srcRatio
-                RectF((w - drawW) / 2f, 0f, (w + drawW) / 2f, h)
-            } else {
-                val drawH = w / srcRatio
-                RectF(0f, (h - drawH) / 2f, w, (h + drawH) / 2f)
-            }
+            val baseW = if (srcRatio > dstRatio) h * srcRatio else w
+            val baseH = if (srcRatio > dstRatio) h else w / srcRatio
+            val drawW = baseW * overscale
+            val drawH = baseH * overscale
+            val dst = RectF(
+                (w - drawW) / 2f + shiftX,
+                (h - drawH) / 2f + shiftY,
+                (w + drawW) / 2f + shiftX,
+                (h + drawH) / 2f + shiftY
+            )
             canvas.drawBitmap(bmp, null, dst, null)
             return
         }
-        val top = (bg?.topColorHex ?: 0xFF1E293BL).toInt()
-        val bot = (bg?.bottomColorHex ?: 0xFF334155L).toInt()
+
+        // Far Sky / Gradient plane (moves gently against camera pan)
         fillPaint.shader = LinearGradient(0f, 0f, 0f, h, top, bot, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        canvas.drawRect(-w * 0.2f, -h * 0.2f, w * 1.2f, h * 1.2f, fillPaint)
         fillPaint.shader = null
 
-        // Subtle studio floor horizon line
-        fillPaint.color = Color.argb(38, 0, 0, 0)
-        canvas.drawRect(0f, h * 0.74f, w, h, fillPaint)
-        strokePaint.color = Color.argb(65, 255, 255, 255)
+        if (parallaxDepth > 0.05f) {
+            // Far plane: drifting soft sky glow / clouds (0.22x speed)
+            val farShift = -cam.panX * w * 0.22f * parallaxDepth
+            fillPaint.color = Color.argb(34, 255, 255, 255)
+            for (i in -1..4) {
+                val cx = i * w * 0.34f + farShift
+                val cy = h * (0.22f + (i and 1) * 0.09f)
+                canvas.drawOval(RectF(cx - w * 0.12f, cy - h * 0.05f, cx + w * 0.12f, cy + h * 0.05f), fillPaint)
+            }
+
+            // Mid plane: rolling stylized hills / skyline silhouette (0.52x speed)
+            val midShift = -cam.panX * w * 0.52f * parallaxDepth
+            val hillColor = darken(bot, 0.72f)
+            fillPaint.color = Color.argb(120, Color.red(hillColor), Color.green(hillColor), Color.blue(hillColor))
+            val hillPath = Path().apply {
+                moveTo(-w * 0.5f, h * 0.85f)
+                val step = w * 0.26f
+                for (k in -2..8) {
+                    val x0 = k * step + midShift
+                    val peakH = h * (0.50f + ((k * 37) and 3) * 0.045f)
+                    quadTo(x0 + step * 0.5f, peakH, x0 + step, h * 0.74f)
+                }
+                lineTo(w * 1.6f, h * 1.2f)
+                lineTo(-w * 0.5f, h * 1.2f)
+                close()
+            }
+            canvas.drawPath(hillPath, fillPaint)
+        }
+
+        // Studio floor plane
+        fillPaint.color = Color.argb(46, 0, 0, 0)
+        canvas.drawRect(-w * 0.25f, h * 0.74f, w * 1.25f, h * 1.2f, fillPaint)
+        strokePaint.color = Color.argb(72, 255, 255, 255)
         strokePaint.strokeWidth = 2f
-        canvas.drawLine(0f, h * 0.74f, w, h * 0.74f, strokePaint)
+        canvas.drawLine(-w * 0.25f, h * 0.74f, w * 1.25f, h * 0.74f, strokePaint)
+    }
+
+    private fun drawParallaxForegroundSilhouettes(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        cam: CameraState,
+        parallaxDepth: Float
+    ) {
+        val fgShift = -cam.panX * w * 1.25f * parallaxDepth
+        fillPaint.color = Color.argb(58, 10, 14, 22)
+        // Left & right soft framing pillars/foliage silhouettes moving fastest
+        canvas.drawOval(RectF(-w * 0.14f + fgShift, h * 0.66f, w * 0.10f + fgShift, h * 1.15f), fillPaint)
+        canvas.drawOval(RectF(w * 0.90f + fgShift, h * 0.68f, w * 1.14f + fgShift, h * 1.16f), fillPaint)
+    }
+
+    private fun drawStyledCaption(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        dialogue: com.example.msa7.core.DialogueLine,
+        speakerName: String,
+        timeMs: Long,
+        config: CaptionConfig
+    ) {
+        val rawText = if (speakerName.isNotBlank()) {
+            "$speakerName: ${dialogue.text}"
+        } else {
+            dialogue.text
+        }
+        val baseSize = (h * 0.046f * config.fontScale.coerceIn(0.7f, 1.6f)).coerceIn(16f, 64f)
+        val elapsedFrac = ((timeMs - dialogue.startMs).toFloat() / dialogue.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val popScale = if (config.style == CaptionStyle.CARTOON_POP && elapsedFrac < 0.12f) {
+            AnimationMath.applyEasing(elapsedFrac / 0.12f, com.example.msa7.core.EasingCurve.OVERSHOOT).coerceIn(0.75f, 1.15f)
+        } else 1f
+        val accent = config.accentColorHex.toInt()
+        val cy = when (config.position) {
+            CaptionPosition.UPPER_THIRD -> h * 0.22f
+            CaptionPosition.CENTER -> h * 0.52f
+            CaptionPosition.BOTTOM -> h * 0.87f
+        }
+
+        textPaint.textSize = baseSize * popScale
+        val padX = baseSize * 0.72f
+        val boxH = baseSize * 1.55f
+        val boxTop = cy - boxH / 2f
+
+        when (config.style) {
+            CaptionStyle.NONE -> return
+            CaptionStyle.CLASSIC_BOX -> {
+                val textW = textPaint.measureText(rawText).coerceAtMost(w * 0.88f)
+                fillPaint.color = Color.argb(205, 14, 17, 23)
+                canvas.drawRoundRect(
+                    RectF(w / 2f - textW / 2f - padX, boxTop, w / 2f + textW / 2f + padX, boxTop + boxH),
+                    boxH * 0.25f, boxH * 0.25f, fillPaint
+                )
+                textPaint.color = Color.WHITE
+                canvas.drawText(rawText, w / 2f, boxTop + boxH * 0.66f, textPaint)
+            }
+            CaptionStyle.CARTOON_POP -> {
+                val outline = Paint(textPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (baseSize * 0.20f).coerceAtLeast(4f)
+                    strokeJoin = Paint.Join.ROUND
+                    color = Color.rgb(12, 14, 22)
+                }
+                val display = rawText.uppercase()
+                canvas.drawText(display, w / 2f, cy + baseSize * 0.32f, outline)
+                textPaint.color = accent
+                canvas.drawText(display, w / 2f, cy + baseSize * 0.32f, textPaint)
+            }
+            CaptionStyle.KINETIC_KARAOKE -> {
+                val words = dialogue.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (words.isEmpty()) return
+                val activeIdx = (elapsedFrac * words.size).toInt().coerceIn(0, words.lastIndex)
+                val fullLine = words.joinToString(" ")
+                val totalW = textPaint.measureText(fullLine).coerceAtMost(w * 0.9f)
+                fillPaint.color = Color.argb(185, 10, 14, 24)
+                canvas.drawRoundRect(
+                    RectF(w / 2f - totalW / 2f - padX, boxTop, w / 2f + totalW / 2f + padX, boxTop + boxH),
+                    boxH * 0.32f, boxH * 0.32f, fillPaint
+                )
+                val savedAlign = textPaint.textAlign
+                textPaint.textAlign = Paint.Align.LEFT
+                var cursorX = w / 2f - totalW / 2f
+                val spaceW = textPaint.measureText(" ")
+                words.forEachIndexed { idx, word ->
+                    val ww = textPaint.measureText(word)
+                    if (idx == activeIdx) {
+                        fillPaint.color = Color.argb(175, Color.red(accent), Color.green(accent), Color.blue(accent))
+                        canvas.drawRoundRect(
+                            RectF(cursorX - 6f, boxTop + 6f, cursorX + ww + 6f, boxTop + boxH - 6f),
+                            10f, 10f, fillPaint
+                        )
+                        textPaint.color = Color.rgb(12, 16, 24)
+                    } else {
+                        textPaint.color = Color.argb(230, 241, 245, 249)
+                    }
+                    canvas.drawText(word, cursorX, boxTop + boxH * 0.66f, textPaint)
+                    cursorX += ww + spaceW
+                }
+                textPaint.textAlign = savedAlign
+            }
+            CaptionStyle.MINIMAL_CLEAN -> {
+                val shadow = Paint(textPaint).apply {
+                    color = Color.argb(185, 0, 0, 0)
+                }
+                canvas.drawText(rawText, w / 2f + 2f, cy + baseSize * 0.32f + 2f, shadow)
+                textPaint.color = Color.WHITE
+                canvas.drawText(rawText, w / 2f, cy + baseSize * 0.32f, textPaint)
+            }
+        }
+    }
+
+    private fun drawSafeZoneGuide(canvas: Canvas, w: Float, h: Float, guide: SafeZoneGuide) {
+        val dash = android.graphics.DashPathEffect(floatArrayOf(12f, 8f), 0f)
+        val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f
+            pathEffect = dash
+            color = Color.argb(215, 34, 211, 238)
+        }
+        val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(115, 0, 0, 0)
+        }
+        val lblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 34, 211, 238)
+            textSize = (h * 0.032f).coerceIn(13f, 22f)
+            isFakeBoldText = true
+        }
+
+        when (guide) {
+            SafeZoneGuide.NONE -> {}
+            SafeZoneGuide.VERTICAL_9_16 -> {
+                val cropW = (h * 9f / 16f).coerceAtMost(w)
+                val left = (w - cropW) / 2f
+                val right = left + cropW
+                canvas.drawRect(0f, 0f, left, h, shadePaint)
+                canvas.drawRect(right, 0f, w, h, shadePaint)
+                canvas.drawRect(left, 0f, right, h, guidePaint)
+                // Right-side Reels/TikTok button bar & bottom caption dead-zone
+                guidePaint.color = Color.argb(175, 250, 204, 21)
+                canvas.drawRect(right - cropW * 0.22f, h * 0.38f, right, h * 0.80f, guidePaint)
+                canvas.drawRect(left, h * 0.78f, right, h, guidePaint)
+                canvas.drawText("9:16 REELS SAFE", left + 8f, h * 0.06f, lblPaint)
+            }
+            SafeZoneGuide.TV_16_9 -> {
+                // 90% Action-safe & 80% Title-safe
+                val ax = w * 0.05f; val ay = h * 0.05f
+                val tx = w * 0.10f; val ty = h * 0.10f
+                canvas.drawRect(ax, ay, w - ax, h - ay, guidePaint)
+                guidePaint.color = Color.argb(195, 250, 204, 21)
+                canvas.drawRect(tx, ty, w - tx, h - ty, guidePaint)
+                canvas.drawText("TITLE SAFE 80%", tx + 8f, ty + lblPaint.textSize + 4f, lblPaint)
+            }
+            SafeZoneGuide.SQUARE_1_1 -> {
+                val sq = minOf(w, h)
+                val left = (w - sq) / 2f
+                val right = left + sq
+                canvas.drawRect(0f, 0f, left, h, shadePaint)
+                canvas.drawRect(right, 0f, w, h, shadePaint)
+                canvas.drawRect(left, 0f, right, h, guidePaint)
+                canvas.drawText("1:1 SQUARE", left + 8f, h * 0.06f, lblPaint)
+            }
+        }
     }
 
     private fun drawCharacter(

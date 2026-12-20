@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MovieCreation
@@ -74,8 +75,11 @@ fun ExportScreen(
         fps: Int,
         subtitles: Boolean,
         titleCard: Boolean,
-        outroCard: Boolean
+        outroCard: Boolean,
+        includeAudio: Boolean,
+        includeTtsVoices: Boolean
     ) -> Unit,
+    onStartWavExport: (title: String, scenesToRender: List<SceneModel>, includeAudio: Boolean, includeTtsVoices: Boolean) -> Unit = { _, _, _, _ -> },
     onSetSceneTransition: (String, SceneTransition) -> Unit = { _, _ -> },
     onMoveSceneOrder: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onDismissState: () -> Unit
@@ -91,6 +95,8 @@ fun ExportScreen(
     var subtitles by remember { mutableStateOf(true) }
     var titleCard by remember { mutableStateOf(true) }
     var outroCard by remember { mutableStateOf(true) }
+    var includeAudio by remember { mutableStateOf(true) }
+    var includeTtsVoices by remember { mutableStateOf(true) }
 
     val projectScenes = remember(scenes, project?.id) {
         val list = if (project != null) scenes.filter { it.projectId == project.id } else scenes
@@ -180,6 +186,14 @@ fun ExportScreen(
                         Text("Ending Credits Card")
                         Switch(checked = outroCard, onCheckedChange = { outroCard = it })
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Include Recorded & Imported Voices")
+                        Switch(checked = includeAudio, onCheckedChange = { includeAudio = it }, modifier = Modifier.testTag("export_include_audio_switch"))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Include Auto TTS Dialogue Voices")
+                        Switch(checked = includeTtsVoices, onCheckedChange = { includeTtsVoices = it }, modifier = Modifier.testTag("export_include_tts_switch"))
+                    }
 
                     // Pre-Flight Validation Summary
                     Surface(
@@ -215,7 +229,7 @@ fun ExportScreen(
                     }
 
                     Text(
-                        "Total duration: ${"%.1f".format(totalSec)}s • H.264 AVC",
+                        "Total duration: ${"%.1f".format(totalSec)}s • H.264 AVC + AAC Audio",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -223,13 +237,24 @@ fun ExportScreen(
                     Button(
                         enabled = scenesToRender.isNotEmpty() && exportState !is ExportTaskState.Rendering,
                         onClick = {
-                            onStartExport(renderTitle, scenesToRender, resolution, aspect, fps, subtitles, titleCard, outroCard)
+                            onStartExport(renderTitle, scenesToRender, resolution, aspect, fps, subtitles, titleCard, outroCard, includeAudio, includeTtsVoices)
                         },
                         modifier = Modifier.fillMaxWidth().testTag("export_mp4_button")
                     ) {
                         Icon(Icons.Rounded.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Render MP4 Video")
+                        Text("Render MP4 Video (With Voices)")
+                    }
+                    OutlinedButton(
+                        enabled = scenesToRender.isNotEmpty() && exportState !is ExportTaskState.Rendering,
+                        onClick = {
+                            onStartWavExport(renderTitle, scenesToRender, includeAudio, includeTtsVoices)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("export_wav_button")
+                    ) {
+                        Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export Audio Only (WAV)")
                     }
                 }
             }
@@ -339,7 +364,8 @@ fun ExportScreen(
                             OutlinedButton(onClick = {
                                 runCatching {
                                     val i = Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(Uri.parse(rec.contentUri), "video/mp4")
+                                        val mime = if (rec.filePath.endsWith(".wav", ignoreCase = true)) "audio/wav" else "video/mp4"
+                                        setDataAndType(Uri.parse(rec.contentUri), mime)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                     context.startActivity(i)

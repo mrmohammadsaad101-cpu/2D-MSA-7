@@ -316,7 +316,10 @@ data class CharacterTimelineClip(
     val facingRight: Boolean = true,
     val reversed: Boolean = false,
     val easing: EasingCurve = EasingCurve.EASE_IN_OUT,
-    val blendInMs: Long = 220L
+    val blendInMs: Long = 220L,
+    val anticipation: Float = 0f,
+    val overshoot: Float = 0f,
+    val squashStretch: Float = 0f
 )
 
 data class SceneCharacterInstance(
@@ -369,6 +372,12 @@ data class CelFrame(
     val layers: List<DrawingLayer> = listOf(DrawingLayer(name = "Ink Layer"))
 )
 
+enum class AudioTrackKind(val label: String) {
+    VOICE("Voice"),
+    SFX("SFX"),
+    MUSIC("Music")
+}
+
 data class AudioClip(
     val id: String = UUID.randomUUID().toString(),
     val label: String,
@@ -377,6 +386,7 @@ data class AudioClip(
     val startMs: Long = 0L,
     val durationMs: Long = 2000L,
     val volume: Float = 1.0f,
+    val kind: AudioTrackKind = AudioTrackKind.VOICE,
     val waveform: List<Float> = emptyList(),
     val visemeTimeline: List<Pair<Long, VisemeShape>> = emptyList()
 )
@@ -401,6 +411,59 @@ data class BackgroundAsset(
     val isFavorite: Boolean = false
 )
 
+enum class CaptionStyle(val label: String) {
+    CLASSIC_BOX("Classic Box"),
+    CARTOON_POP("Cartoon Pop"),
+    KINETIC_KARAOKE("Karaoke"),
+    MINIMAL_CLEAN("Clean"),
+    NONE("Hidden")
+}
+
+enum class CaptionPosition(val label: String) {
+    BOTTOM("Bottom"),
+    UPPER_THIRD("Top"),
+    CENTER("Center")
+}
+
+data class CaptionConfig(
+    val style: CaptionStyle = CaptionStyle.CLASSIC_BOX,
+    val position: CaptionPosition = CaptionPosition.BOTTOM,
+    val fontScale: Float = 1.0f,
+    val accentColorHex: Long = 0xFFFF9F43
+)
+
+enum class SafeZoneGuide(val label: String) {
+    NONE("Off"),
+    VERTICAL_9_16("9:16 Reels"),
+    TV_16_9("16:9 Safe"),
+    SQUARE_1_1("1:1 Square")
+}
+
+data class CharacterKit(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val description: String = "",
+    val style: StudioStyle = StudioStyle.CARTOON_2D,
+    val bodyType: BodyType = BodyType.CLASSIC,
+    val skinColorHex: Long = 0xFFE8B896,
+    val hairColorHex: Long = 0xFF1F1D24,
+    val shirtColorHex: Long = 0xFF2563EB,
+    val pantsColorHex: Long = 0xFF1E293B,
+    val shoesColorHex: Long = 0xFF472D20,
+    val eyeColorHex: Long = 0xFF2A1D17,
+    val hairStyle: HairStyle = HairStyle.SHORT,
+    val facialHair: FacialHairStyle = FacialHairStyle.NONE,
+    val hasGlasses: Boolean = false,
+    val noseScale: Float = 1.0f,
+    val eyeScale: Float = 1.0f,
+    val voiceProfileName: String = "Warm Baritone (EN)",
+    val voicePitch: Float = 1.0f,
+    val voiceSpeed: Float = 1.0f,
+    val defaultActionId: String = "act_idle_breathe",
+    val defaultExpressionId: String = "exp_happy",
+    val isBuiltIn: Boolean = false
+)
+
 data class SceneModel(
     val id: String = UUID.randomUUID().toString(),
     val projectId: String,
@@ -414,6 +477,10 @@ data class SceneModel(
     val lighting: LightingPreset = LightingPreset.DAYLIGHT,
     val weatherFx: WeatherFx = WeatherFx.NONE,
     val transition: SceneTransition = SceneTransition.CROSS_DISSOLVE,
+    val parallaxDepth: Float = 0.55f,
+    val autoDuckMusic: Boolean = true,
+    val captionConfig: CaptionConfig = CaptionConfig(),
+    val safeZoneGuide: SafeZoneGuide = SafeZoneGuide.NONE,
     val camera: CameraState = CameraState(),
     val cameraKeyframes: List<CameraKeyframe> = emptyList(),
     val characters: List<SceneCharacterInstance> = emptyList(),

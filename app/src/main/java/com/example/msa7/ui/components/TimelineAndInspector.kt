@@ -1,5 +1,6 @@
 package com.example.msa7.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,16 +57,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.msa7.animation.AnimationMath
 import com.example.msa7.animation.ContinuityIssue
 import com.example.msa7.animation.IssueSeverity
 import com.example.msa7.core.ActionPreset
+import com.example.msa7.core.AudioTrackKind
 import com.example.msa7.core.CharacterModel
 import com.example.msa7.core.CharacterTimelineClip
 import com.example.msa7.core.EasingCurve
@@ -161,9 +169,22 @@ fun ProNleTimeline(
                             Text("DLG", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
                         }
                     }
-                    if (scene.audioClips.isNotEmpty()) {
+                    val voiceClips = scene.audioClips.filter { it.kind == AudioTrackKind.VOICE }
+                    val sfxClips = scene.audioClips.filter { it.kind == AudioTrackKind.SFX }
+                    val musicClips = scene.audioClips.filter { it.kind == AudioTrackKind.MUSIC }
+                    if (voiceClips.isNotEmpty()) {
                         Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             Text("VO", style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
+                        }
+                    }
+                    if (sfxClips.isNotEmpty()) {
+                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            Text("SFX", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFBBF24))
+                        }
+                    }
+                    if (musicClips.isNotEmpty()) {
+                        Box(modifier = Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            Text("MUS", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA78BFA))
                         }
                     }
                 }
@@ -294,39 +315,29 @@ fun ProNleTimeline(
                             }
                         }
 
-                        // Voiceover Waveform Track
-                        if (scene.audioClips.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(20.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF0F261F))
-                            ) {
-                                scene.audioClips.forEach { ac ->
-                                    val xDp = ((ac.startMs / 1000f) * pxPerSec).dp
-                                    val wDp = ((ac.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(24.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = xDp)
-                                            .width(wDp)
-                                            .height(20.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color(0xFF047857))
-                                            .clickable { onSeek(ac.startMs) }
-                                            .padding(horizontal = 3.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(ac.label, fontSize = 8.sp, maxLines = 1, color = Color.White)
-                                    }
-                                }
-                            }
+                        // Separate VO, SFX, and MUSIC Waveform Tracks
+                        val voiceClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.VOICE }
+                        val sfxClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.SFX }
+                        val musicClipsLane = scene.audioClips.filter { it.kind == AudioTrackKind.MUSIC }
+                        if (voiceClipsLane.isNotEmpty()) {
+                            AudioLaneRow(voiceClipsLane, pxPerSec, Color(0xFF0F261F), Color(0xFF047857), onSeek)
+                        }
+                        if (sfxClipsLane.isNotEmpty()) {
+                            AudioLaneRow(sfxClipsLane, pxPerSec, Color(0xFF281E0B), Color(0xFFB45309), onSeek)
+                        }
+                        if (musicClipsLane.isNotEmpty()) {
+                            AudioLaneRow(musicClipsLane, pxPerSec, Color(0xFF1F1634), Color(0xFF6D28D9), onSeek)
                         }
                     }
 
                     // Live Playhead Hairline
                     val phX = ((playheadMs / 1000f) * pxPerSec).dp
-                    val totalH = (24 + scene.characters.size * 27 + (if (scene.dialogue.isNotEmpty()) 23 else 0) + (if (scene.audioClips.isNotEmpty()) 23 else 0)).dp
+                    val audioLaneCount = listOf(
+                        scene.audioClips.any { it.kind == AudioTrackKind.VOICE },
+                        scene.audioClips.any { it.kind == AudioTrackKind.SFX },
+                        scene.audioClips.any { it.kind == AudioTrackKind.MUSIC }
+                    ).count { it }
+                    val totalH = (24 + scene.characters.size * 27 + (if (scene.dialogue.isNotEmpty()) 23 else 0) + audioLaneCount * 23).dp
                     Box(
                         modifier = Modifier
                             .offset(x = phX)
@@ -416,8 +427,40 @@ fun ClipInspectorCard(
                 }
             }
 
-            // Easing Curve Selector
-            Text("Easing Curve", style = MaterialTheme.typography.labelMedium)
+            // Easing Curve Visual Graph Editor + Presets
+            Text("Curve Editor & Motion Principles", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                EasingCurveGraph(
+                    curve = clip.easing,
+                    modifier = Modifier
+                        .size(width = 120.dp, height = 74.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0F1420))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(clip.easing.label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        when (clip.easing) {
+                            EasingCurve.OVERSHOOT -> "Snaps past target & settles back cleanly"
+                            EasingCurve.ANTICIPATION -> "Pulls back before launching forward"
+                            EasingCurve.BOUNCE -> "Playful cartoon rebound landing"
+                            EasingCurve.ELASTIC -> "Springy rubber-hose wobble"
+                            EasingCurve.STEPPED -> "Classic hand-drawn 'on 2s' timing"
+                            EasingCurve.EASE_IN -> "Slow start, snappy finish"
+                            EasingCurve.EASE_OUT -> "Fast launch, soft settle"
+                            EasingCurve.EASE_IN_OUT -> "Smooth cinematic S-curve"
+                            EasingCurve.LINEAR -> "Constant mechanical speed"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(EasingCurve.entries) { curve ->
                     FilterChip(
@@ -427,6 +470,29 @@ fun ClipInspectorCard(
                     )
                 }
             }
+
+            // Cartoon Motion Modifiers (Anticipation / Overshoot / Squash & Stretch)
+            LabeledSlider(
+                "Anticipation Recoil",
+                clip.anticipation,
+                0f..1f,
+                { v -> onUpdate { c -> c.copy(anticipation = v) } },
+                "${(clip.anticipation * 100).toInt()}%"
+            )
+            LabeledSlider(
+                "Overshoot Settle",
+                clip.overshoot,
+                0f..1f,
+                { v -> onUpdate { c -> c.copy(overshoot = v) } },
+                "${(clip.overshoot * 100).toInt()}%"
+            )
+            LabeledSlider(
+                "Squash & Stretch",
+                clip.squashStretch,
+                0f..1f,
+                { v -> onUpdate { c -> c.copy(squashStretch = v) } },
+                "${(clip.squashStretch * 100).toInt()}%"
+            )
 
             // Trim & Motion Sliders
             LabeledSlider("Start Time", clip.startMs.toFloat(), 0f..(clip.endMs - 250L).coerceAtLeast(0L).toFloat(), {
@@ -547,4 +613,80 @@ fun ContinuityQaDialog(
             }
         }
     )
+}
+
+@Composable
+private fun AudioLaneRow(
+    clips: List<com.example.msa7.core.AudioClip>,
+    pxPerSec: Float,
+    bgColor: Color,
+    barColor: Color,
+    onSeek: (Long) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(bgColor)
+    ) {
+        clips.forEach { ac ->
+            val xDp = ((ac.startMs / 1000f) * pxPerSec).dp
+            val wDp = ((ac.durationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).dp.coerceAtLeast(24.dp)
+            Box(
+                modifier = Modifier
+                    .offset(x = xDp)
+                    .width(wDp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(barColor)
+                    .clickable { onSeek(ac.startMs) }
+                    .padding(horizontal = 3.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(ac.label, fontSize = 8.sp, maxLines = 1, color = Color.White, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+fun EasingCurveGraph(
+    curve: EasingCurve,
+    modifier: Modifier = Modifier
+) {
+    val pts = remember(curve) { AnimationMath.sampleCurvePoints(curve, 40) }
+    val primary = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.secondary
+    Canvas(modifier = modifier.padding(8.dp)) {
+        val pad = 4f
+        val gw = (size.width - pad * 2f).coerceAtLeast(1f)
+        val gh = (size.height - pad * 2f).coerceAtLeast(1f)
+
+        // Subtle baseline grid
+        drawLine(Color.White.copy(alpha = 0.14f), Offset(pad, pad), Offset(pad + gw, pad), strokeWidth = 1f)
+        drawLine(Color.White.copy(alpha = 0.14f), Offset(pad, pad + gh), Offset(pad + gw, pad + gh), strokeWidth = 1f)
+        drawLine(Color.White.copy(alpha = 0.10f), Offset(pad, pad + gh), Offset(pad + gw, pad), strokeWidth = 1f)
+
+        // Plot curve mapped with overshoot/anticipation headroom (-0.25..1.25)
+        fun mapY(v: Float): Float {
+            val norm = (v + 0.2f) / 1.4f
+            return pad + gh * (1f - norm.coerceIn(-0.08f, 1.08f))
+        }
+
+        val path = Path().apply {
+            pts.forEachIndexed { idx, (x, y) ->
+                val px = pad + x * gw
+                val py = mapY(y)
+                if (idx == 0) moveTo(px, py) else lineTo(px, py)
+            }
+        }
+        drawPath(
+            path = path,
+            color = primary,
+            style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(accent, radius = 4f, center = Offset(pad, mapY(pts.first().second)))
+        drawCircle(accent, radius = 4f, center = Offset(pad + gw, mapY(pts.last().second)))
+    }
 }
