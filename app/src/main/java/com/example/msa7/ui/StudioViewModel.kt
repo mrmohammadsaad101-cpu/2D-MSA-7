@@ -10,7 +10,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.msa7.actions.ActionLibrary
 import com.example.msa7.ai.Msa7AiService
+import com.example.msa7.ai.ScriptToSceneEngine
+import com.example.msa7.animation.ContinuityChecker
+import com.example.msa7.animation.ContinuityIssue
 import com.example.msa7.audio.AudioStudioEngine
+import com.example.msa7.audio.LipSyncEngine
 import com.example.msa7.core.ActionCategory
 import com.example.msa7.core.ActionMotionKind
 import com.example.msa7.core.ActionPreset
@@ -19,8 +23,11 @@ import com.example.msa7.core.AspectRatioOption
 import com.example.msa7.core.AudioClip
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
+import com.example.msa7.core.CameraKeyframe
 import com.example.msa7.core.CameraState
 import com.example.msa7.core.CelFrame
+import com.example.msa7.core.EasingCurve
+import com.example.msa7.core.SceneTransition
 import com.example.msa7.core.CharacterModel
 import com.example.msa7.core.CharacterTimelineClip
 import com.example.msa7.core.DialogueLine
@@ -56,6 +63,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -142,6 +150,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedCharacterId = MutableStateFlow<String?>(null)
     val selectedCharacterId: StateFlow<String?> = _selectedCharacterId.asStateFlow()
 
+    private val _selectedClipId = MutableStateFlow<String?>(null)
+    val selectedClipId: StateFlow<String?> = _selectedClipId.asStateFlow()
+
+    val continuityIssues: StateFlow<List<ContinuityIssue>> = _activeScene
+        .map { s -> if (s != null) ContinuityChecker.analyze(s) else emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -175,12 +190,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _charBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val charBitmaps: StateFlow<Map<String, Bitmap>> = _charBitmaps.asStateFlow()
 
-    private val undoStack = ArrayDeque<SceneModel>()
-    private val redoStack = ArrayDeque<SceneModel>()
+    private val undoStack = ArrayDeque<Pair<String, SceneModel>>()
+    private val redoStack = ArrayDeque<Pair<String, SceneModel>>()
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
     private val _canRedo = MutableStateFlow(false)
     val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+    private val _undoLabel = MutableStateFlow<String?>(null)
+    val undoLabel: StateFlow<String?> = _undoLabel.asStateFlow()
+    private val _redoLabel = MutableStateFlow<String?>(null)
+    val redoLabel: StateFlow<String?> = _redoLabel.asStateFlow()
 
     private var playbackJob: Job? = null
     private var recordingSampleJob: Job? = null
@@ -397,12 +416,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Scene Mutation with Full Undo / Redo + Autosave
-    fun mutateScene(pushUndo: Boolean = true, transform: (SceneModel) -> SceneModel) {
+    // Scene Mutation with Full Descriptive Undo / Redo + Autosave
+    fun mutateScene(pushUndo: Boolean = true, label: String = "Edit", transform: (SceneModel) -> SceneModel) {
         val cur = _activeScene.value ?: return
         if (pushUndo) {
-            undoStack.addLast(cur)
-            if (undoStack.size > 30) undoStack.removeFirst()
+            undoStack.addLast(label to cur)
+            if (undoStack.size > 40) undoStack.removeFirst()
             redoStack.clear()
         }
         val next = transform(cur).copy(updatedAt = System.currentTimeMillis())
@@ -416,26 +435,280 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun undo() {
         if (undoStack.isEmpty()) return
         val cur = _activeScene.value ?: return
-        redoStack.addLast(cur)
-        val prev = undoStack.removeLast()
+        val (lbl, prev) = undoStack.removeLast()
+        redoStack.addLast(lbl to cur)
         _activeScene.value = prev
         syncUndoFlags()
         viewModelScope.launch { repo.saveScene(prev) }
+        _toastMessage.value = "Undid: $lbl"
     }
 
     fun redo() {
         if (redoStack.isEmpty()) return
         val cur = _activeScene.value ?: return
-        undoStack.addLast(cur)
-        val next = redoStack.removeLast()
+        val (lbl, next) = redoStack.removeLast()
+        undoStack.addLast(lbl to cur)
         _activeScene.value = next
         syncUndoFlags()
         viewModelScope.launch { repo.saveScene(next) }
+        _toastMessage.value = "Redid: $lbl"
     }
 
     private fun syncUndoFlags() {
         _canUndo.value = undoStack.isNotEmpty()
         _canRedo.value = redoStack.isNotEmpty()
+        _undoLabel.value = undoStack.lastOrNull()?.first
+        _redoLabel.value = redoStack.lastOrNull()?.first
+    }
+
+    // Pro NLE Clip Editing
+    fun selectClip(clipId: String?) { _selectedClipId.value = clipId }
+
+    fun updateClip(clipId: String, transform: (CharacterTimelineClip) -> CharacterTimelineClip) {
+        mutateScene(label = "Edit Clip") { s ->
+            s.copy(clips = s.clips.map { if (it.id == clipId) transform(it) else it }.sortedBy { it.startMs })
+        }
+    }
+
+    fun trimClip(clipId: String, newStartMs: Long, newEndMs: Long) {
+        mutateScene(label = "Trim Clip") { s ->
+            s.copy(clips = s.clips.map { c ->
+                if (c.id == clipId) {
+                    val st = newStartMs.coerceIn(0L, s.durationMs - 250L)
+                    val en = newEndMs.coerceIn(st + 250L, s.durationMs)
+                    c.copy(startMs = st, endMs = en)
+                } else c
+            }.sortedBy { it.startMs })
+        }
+    }
+
+    fun shiftClip(clipId: String, deltaMs: Long) {
+        mutateScene(label = "Move Clip") { s ->
+            s.copy(clips = s.clips.map { c ->
+                if (c.id == clipId) {
+                    val dur = (c.endMs - c.startMs).coerceAtLeast(250L)
+                    val st = (c.startMs + deltaMs).coerceIn(0L, (s.durationMs - dur).coerceAtLeast(0L))
+                    c.copy(startMs = st, endMs = st + dur)
+                } else c
+            }.sortedBy { it.startMs })
+        }
+    }
+
+    fun splitClipAtPlayhead(clipId: String) {
+        val cut = _playheadMs.value
+        var didSplit = false
+        mutateScene(label = "Split Clip") { s ->
+            val target = s.clips.firstOrNull { it.id == clipId } ?: return@mutateScene s
+            if (cut <= target.startMs + 200L || cut >= target.endMs - 200L) return@mutateScene s
+            val frac = (cut - target.startMs).toFloat() / (target.endMs - target.startMs).coerceAtLeast(1L)
+            val midX = target.startX + (target.endX - target.startX) * frac
+            val left = target.copy(endMs = cut, endX = midX)
+            val right = target.copy(id = Msa7Repository.newId("clip"), startMs = cut, startX = midX)
+            didSplit = true
+            _selectedClipId.value = right.id
+            s.copy(clips = (s.clips.filterNot { it.id == clipId } + listOf(left, right)).sortedBy { it.startMs })
+        }
+        _toastMessage.value = if (didSplit) "Split clip at ${"%.1f".format(cut / 1000f)}s" else "Move playhead inside the clip to split"
+    }
+
+    fun duplicateClip(clipId: String) {
+        mutateScene(label = "Duplicate Clip") { s ->
+            val target = s.clips.firstOrNull { it.id == clipId } ?: return@mutateScene s
+            val dur = (target.endMs - target.startMs).coerceAtLeast(400L)
+            val newStart = target.endMs.coerceAtMost((s.durationMs - dur).coerceAtLeast(0L))
+            val dup = target.copy(
+                id = Msa7Repository.newId("clip"),
+                startMs = newStart,
+                endMs = (newStart + dur).coerceAtMost(s.durationMs + dur),
+                startX = target.endX
+            )
+            val nextDur = maxOf(s.durationMs, dup.endMs)
+            _selectedClipId.value = dup.id
+            s.copy(durationMs = nextDur, clips = (s.clips + dup).sortedBy { it.startMs })
+        }
+        _toastMessage.value = "Clip duplicated"
+    }
+
+    fun deleteClip(clipId: String) {
+        mutateScene(label = "Delete Clip") { s ->
+            s.copy(clips = s.clips.filterNot { it.id == clipId })
+        }
+        if (_selectedClipId.value == clipId) _selectedClipId.value = null
+        _toastMessage.value = "Clip deleted"
+    }
+
+    // Camera Keyframes
+    fun addCameraKeyframeAtPlayhead(
+        shotLabel: String,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        shake: Float = 0f,
+        easing: EasingCurve = EasingCurve.EASE_IN_OUT
+    ) {
+        val t = _playheadMs.value
+        mutateScene(label = "Add Camera Key") { s ->
+            val filtered = s.cameraKeyframes.filterNot { kotlin.math.abs(it.timeMs - t) < 120L }
+            val kf = CameraKeyframe(
+                timeMs = t,
+                state = CameraState(zoom = zoom, panX = panX, panY = panY, shotLabel = shotLabel, shakeIntensity = shake),
+                easing = easing
+            )
+            s.copy(cameraKeyframes = (filtered + kf).sortedBy { it.timeMs })
+        }
+        _toastMessage.value = "Camera keyframe \"$shotLabel\" at ${"%.1f".format(t / 1000f)}s"
+    }
+
+    fun deleteCameraKeyframe(id: String) {
+        mutateScene(label = "Delete Camera Key") { s ->
+            s.copy(cameraKeyframes = s.cameraKeyframes.filterNot { it.id == id })
+        }
+    }
+
+    // Dialogue CRUD (auto-timed via LipSyncEngine)
+    fun addDialogueLine(charId: String, text: String, emotionTag: String = "neutral") {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val dur = LipSyncEngine.estimateDurationMs(clean)
+        val start = _playheadMs.value
+        mutateScene(label = "Add Dialogue") { s ->
+            val dl = DialogueLine(
+                id = Msa7Repository.newId("dlg"),
+                characterId = charId,
+                text = clean,
+                startMs = start,
+                durationMs = dur,
+                emotionTag = emotionTag
+            )
+            val nextDur = maxOf(s.durationMs, start + dur + 300L)
+            s.copy(durationMs = nextDur, dialogue = (s.dialogue + dl).sortedBy { it.startMs })
+        }
+        _toastMessage.value = "Dialogue line added (${"%.1f".format(dur / 1000f)}s lip-sync)"
+    }
+
+    fun updateDialogueLine(id: String, newText: String, newStartMs: Long, newCharId: String) {
+        val clean = newText.trim()
+        val dur = LipSyncEngine.estimateDurationMs(clean)
+        mutateScene(label = "Edit Dialogue") { s ->
+            s.copy(dialogue = s.dialogue.map { d ->
+                if (d.id == id) d.copy(characterId = newCharId, text = clean, startMs = newStartMs.coerceAtLeast(0L), durationMs = dur) else d
+            }.sortedBy { it.startMs })
+        }
+    }
+
+    fun deleteDialogueLine(id: String) {
+        mutateScene(label = "Delete Dialogue") { s ->
+            s.copy(dialogue = s.dialogue.filterNot { it.id == id })
+        }
+    }
+
+    // Prop CRUD
+    fun updateProp(propId: String, pushUndo: Boolean = true, transform: (SceneProp) -> SceneProp) {
+        mutateScene(pushUndo = pushUndo, label = "Edit Prop") { s ->
+            s.copy(props = s.props.map { if (it.id == propId) transform(it) else it })
+        }
+    }
+
+    fun deleteProp(propId: String) {
+        mutateScene(label = "Delete Prop") { s ->
+            s.copy(props = s.props.filterNot { it.id == propId })
+        }
+    }
+
+    fun attachPropToChar(propId: String, charId: String?, hand: String?) {
+        updateProp(propId) { it.copy(attachedCharacterId = charId, attachedHand = hand) }
+    }
+
+    // Save current manual IK/FK pose as a reusable custom ActionPreset
+    fun captureManualPoseAsCustomAction(name: String) {
+        val inst = _activeScene.value?.characters?.firstOrNull { it.characterId == _selectedCharacterId.value } ?: return
+        val pose = inst.manualPoseOverride ?: return
+        val preset = ActionPreset(
+            id = Msa7Repository.newId("act_custom"),
+            name = name.ifBlank { "Custom Pose ${System.currentTimeMillis() % 100}" },
+            category = ActionCategory.GESTURES,
+            motionKind = ActionMotionKind.CUSTOM_KEYFRAME,
+            basePose = pose,
+            targetPose = pose,
+            looping = false,
+            isCustom = true
+        )
+        saveCustomAction(preset)
+        _toastMessage.value = "Saved pose as \"${preset.name}\""
+    }
+
+    // Automated Continuity / QA Checker Fixes
+    fun applyContinuityFix(issue: ContinuityIssue) {
+        mutateScene(label = issue.autoFixLabel, transform = issue.fix)
+        _toastMessage.value = "Applied fix: ${issue.autoFixLabel}"
+    }
+
+    fun fixAllContinuityIssues() {
+        val cur = _activeScene.value ?: return
+        val issues = ContinuityChecker.analyze(cur)
+        if (issues.isEmpty()) return
+        mutateScene(label = "Fix All QA") { s ->
+            var next = s
+            ContinuityChecker.analyze(next).forEach { i -> next = i.fix(next) }
+            next
+        }
+        _toastMessage.value = "Resolved continuity warnings"
+    }
+
+    // Offline Deterministic Script-to-Timeline Assembler (ZERO internet needed!)
+    fun assembleSceneFromScript(scriptText: String) {
+        if (scriptText.isBlank()) return
+        mutateScene(label = "Assemble Script") { s ->
+            ScriptToSceneEngine.assembleScene(scriptText, s, characters.value, backgrounds.value)
+        }
+        _playheadMs.value = 0L
+        _toastMessage.value = "Script assembled to timeline with auto camera cuts!"
+    }
+
+    fun assembleScriptIntoProjectScene(projectId: String, title: String, scriptText: String) {
+        if (scriptText.isBlank()) return
+        viewModelScope.launch {
+            val existing = allScenes.value.filter { it.projectId == projectId }
+            val base = SceneModel(
+                id = Msa7Repository.newId("scene"),
+                projectId = projectId,
+                episodeNumber = 1,
+                sceneNumber = existing.size + 1,
+                title = title.ifBlank { "Script Scene ${existing.size + 1}" },
+                backgroundId = backgrounds.value.firstOrNull()?.id ?: "bg_living_room",
+                fps = settings.value.defaultFps
+            )
+            val assembled = ScriptToSceneEngine.assembleScene(scriptText, base, characters.value, backgrounds.value)
+            repo.saveScene(assembled)
+            openSceneInStudio(assembled)
+            _toastMessage.value = "Created & opened assembled scene!"
+        }
+    }
+
+    // Multi-scene Transition & Reordering for Export
+    fun setSceneTransition(sceneId: String, transition: SceneTransition) {
+        viewModelScope.launch {
+            val target = allScenes.value.firstOrNull { it.id == sceneId } ?: return@launch
+            val updated = target.copy(transition = transition, updatedAt = System.currentTimeMillis())
+            repo.saveScene(updated)
+            if (_activeScene.value?.id == sceneId) _activeScene.value = updated
+        }
+    }
+
+    fun moveSceneOrder(projectId: String, sceneId: String, moveUp: Boolean) {
+        viewModelScope.launch {
+            val ordered = allScenes.value.filter { it.projectId == projectId }.sortedBy { it.sceneNumber }.toMutableList()
+            val idx = ordered.indexOfFirst { it.id == sceneId }
+            val targetIdx = if (moveUp) idx - 1 else idx + 1
+            if (idx !in ordered.indices || targetIdx !in ordered.indices) return@launch
+            val item = ordered.removeAt(idx)
+            ordered.add(targetIdx, item)
+            ordered.forEachIndexed { i, sc ->
+                val updated = sc.copy(sceneNumber = i + 1)
+                repo.saveScene(updated)
+                if (_activeScene.value?.id == updated.id) _activeScene.value = updated
+            }
+        }
     }
 
     fun saveActiveSceneNow() {
@@ -489,7 +762,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val lIdx = layerIdx.coerceIn(0, frame.layers.lastIndex)
             val layer = frame.layers[lIdx]
             if (layer.locked) return@mutateScene s
-            val newLayer = layer.copy(strokes = layer.strokes + stroke)
+            val updatedStrokes = if (stroke.tool == com.example.msa7.core.DrawingTool.ERASER) {
+                val radius = (stroke.strokeWidth * 0.004f).coerceIn(0.02f, 0.08f)
+                val rSq = radius * radius
+                layer.strokes.filterNot { existing ->
+                    existing.points.any { ep ->
+                        stroke.points.any { p ->
+                            val dx = ep.x - p.x
+                            val dy = ep.y - p.y
+                            dx * dx + dy * dy <= rSq
+                        }
+                    }
+                }
+            } else {
+                layer.strokes + stroke
+            }
+            val newLayer = layer.copy(strokes = updatedStrokes)
             val newLayers = frame.layers.toMutableList().apply { set(lIdx, newLayer) }
             val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
             s.copy(celFrames = newFrames)
@@ -842,7 +1130,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         aspect: AspectRatioOption,
         fps: Int,
         includeSubtitles: Boolean,
-        includeTitleCard: Boolean
+        includeTitleCard: Boolean,
+        includeOutroCard: Boolean = false
     ) {
         if (scenesToRender.isEmpty()) return
         val projId = scenesToRender.first().projectId
@@ -865,6 +1154,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     fps = fps,
                     includeSubtitles = includeSubtitles,
                     includeTitleCard = includeTitleCard,
+                    includeOutroCard = includeOutroCard,
                     onProgress = { p, msg ->
                         _exportState.value = ExportTaskState.Rendering(p, msg)
                     }

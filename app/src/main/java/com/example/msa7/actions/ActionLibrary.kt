@@ -267,7 +267,7 @@ object ActionLibrary {
         a("act_obj_box", "Carrying Box", ActionCategory.OBJECT_USE, ActionMotionKind.WALK_CYCLE, 1400, 0.8f, 0.72f, travelX = 0.08f, exp = "exp_focused",
             base = BonePose(upperArmL = -48f, forearmL = -52f, upperArmR = -52f, forearmR = -48f)),
         a("act_obj_sit_furn", "Sitting on Furniture", ActionCategory.OBJECT_USE, ActionMotionKind.SIT_STATIC, 2400, 0.5f, 0.4f, exp = "exp_relaxed"),
-        a("act_obj_handle", "Turning Handle", ActionCategory.OBJECT_USE, ActionMotionKind.INTERACT_REACH, 1100, 1.1f, 0.75f, loop = false, exp = "exp_neutral"),
+        a("act_obj_handle", "Turning Handle", ActionCategory.OBJECT_USE, ActionMotionKind.INTERACT_REACH, 1100, 1.1f, 0.75f, loop = false, exp = "exp_calm"),
         a("act_obj_button", "Pressing Button", ActionCategory.OBJECT_USE, ActionMotionKind.ARM_POINT, 800, 1.2f, 0.8f, loop = false, exp = "exp_curious"),
 
         // 12. HEAD & EYE MOVEMENTS (13)

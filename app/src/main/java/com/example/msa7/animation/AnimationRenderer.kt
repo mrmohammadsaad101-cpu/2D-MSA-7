@@ -10,6 +10,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
 import com.example.msa7.actions.ActionLibrary
+import com.example.msa7.audio.LipSyncEngine
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
@@ -25,6 +26,7 @@ import com.example.msa7.core.PropKind
 import com.example.msa7.core.SceneCharacterInstance
 import com.example.msa7.core.SceneModel
 import com.example.msa7.core.SceneProp
+import com.example.msa7.core.SceneTransition
 import com.example.msa7.core.VisemeShape
 import com.example.msa7.core.WeatherFx
 import com.example.msa7.expressions.ExpressionLibrary
@@ -73,14 +75,17 @@ object AnimationRenderer {
         showOnionSkin: Boolean = false,
         activeCelIndex: Int = 0,
         showSubtitle: Boolean = true,
-        renderTitleCard: String? = null
+        renderTitleCard: String? = null,
+        renderOutroCard: String? = null,
+        sceneTransitionInProgress: Float? = null,
+        sceneTransitionOutProgress: Float? = null
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.save()
 
-        // Camera transformation (pan, zoom, rotation)
-        val cam = scene.camera
+        // Multi-keyframe interpolated camera rig + screen shake impulse
+        val cam = AnimationMath.evaluateCamera(scene.camera, scene.cameraKeyframes, timeMs)
         canvas.translate(w / 2f, h / 2f)
         canvas.rotate(cam.rotation)
         canvas.scale(cam.zoom, cam.zoom)
@@ -99,6 +104,20 @@ object AnimationRenderer {
         val orderedChars = scene.characters.sortedBy { it.zOrder }
         val activeDialogue = scene.dialogue.firstOrNull { timeMs in it.startMs..(it.startMs + it.durationMs) }
 
+        // Precompute character screen X positions for partner eye-line look-at tracking
+        val charScreenX = orderedChars.associate { inst ->
+            val ac = scene.clips
+                .filter { it.characterId == inst.characterId && timeMs in it.startMs..it.endMs }
+                .maxByOrNull { it.startMs }
+            val normX = if (ac != null) {
+                val clipDur = (ac.endMs - ac.startMs).coerceAtLeast(1L).toFloat()
+                val rawFrac = ((timeMs - ac.startMs).toFloat() / clipDur).coerceIn(0f, 1f)
+                val eased = AnimationMath.applyEasing(rawFrac, ac.easing)
+                ac.startX + (ac.endX - ac.startX) * eased
+            } else inst.x
+            inst.characterId to normX
+        }
+
         for (inst in orderedChars) {
             val charModel = allCharacters.firstOrNull { it.id == inst.characterId } ?: continue
 
@@ -107,18 +126,15 @@ object AnimationRenderer {
                 .filter { it.characterId == inst.characterId && timeMs in it.startMs..it.endMs }
                 .maxByOrNull { it.startMs }
 
-            val posX = if (activeClip != null) {
-                val clipDur = (activeClip.endMs - activeClip.startMs).coerceAtLeast(1L).toFloat()
-                val frac = ((timeMs - activeClip.startMs).toFloat() / clipDur).coerceIn(0f, 1f)
-                (activeClip.startX + (activeClip.endX - activeClip.startX) * frac) * w
-            } else inst.x * w
+            val normX = charScreenX[inst.characterId] ?: inst.x
+            val posX = normX * w
             val posY = inst.y * h
 
             val facingRight = activeClip?.facingRight ?: inst.facingRight
             val actionPreset = ActionLibrary.findById(activeClip?.actionId ?: inst.activeActionId, customActions)
             val exprPreset = ExpressionLibrary.findById(activeClip?.expressionId ?: inst.activeExpressionId, customExpressions)
 
-            val pose = inst.manualPoseOverride ?: ActionLibrary.evaluatePose(
+            val rawPose = ActionLibrary.evaluatePose(
                 preset = actionPreset,
                 timeMs = timeMs - (activeClip?.startMs ?: 0L),
                 reversed = activeClip?.reversed ?: false,
@@ -126,8 +142,66 @@ object AnimationRenderer {
                 intensityOverride = activeClip?.intensity ?: 1.0f
             )
 
-            // Apply automatic lip-sync mouth modulation if speaking dialogue or audio clip
-            var expr = inst.customExpressionOverride ?: exprPreset.params
+            // Cross-clip pose & expression blending for zero-pop transitions!
+            val prevClip = if (activeClip != null && activeClip.blendInMs > 0L && (timeMs - activeClip.startMs) < activeClip.blendInMs) {
+                scene.clips
+                    .filter { it.characterId == inst.characterId && it.id != activeClip.id && it.endMs <= activeClip.startMs }
+                    .maxByOrNull { it.endMs }
+            } else null
+
+            val blendedPose = if (inst.manualPoseOverride != null) {
+                inst.manualPoseOverride
+            } else if (prevClip != null && activeClip != null) {
+                val blendT = AnimationMath.applyEasing(
+                    ((timeMs - activeClip.startMs).toFloat() / activeClip.blendInMs.coerceAtLeast(1L)).coerceIn(0f, 1f),
+                    com.example.msa7.core.EasingCurve.EASE_OUT
+                )
+                val prevAction = ActionLibrary.findById(prevClip.actionId, customActions)
+                val prevEndPose = ActionLibrary.evaluatePose(
+                    preset = prevAction,
+                    timeMs = (prevClip.endMs - prevClip.startMs).coerceAtLeast(0L),
+                    reversed = prevClip.reversed,
+                    speedOverride = prevClip.speed,
+                    intensityOverride = prevClip.intensity
+                )
+                ActionLibrary.lerpPose(prevEndPose, rawPose, blendT)
+            } else rawPose
+
+            var expr = inst.customExpressionOverride ?: if (prevClip != null && activeClip != null) {
+                val blendT = AnimationMath.applyEasing(
+                    ((timeMs - activeClip.startMs).toFloat() / activeClip.blendInMs.coerceAtLeast(1L)).coerceIn(0f, 1f),
+                    com.example.msa7.core.EasingCurve.EASE_OUT
+                )
+                val prevExpr = ExpressionLibrary.findById(prevClip.expressionId, customExpressions)
+                AnimationMath.lerpExpression(prevExpr.params, exprPreset.params, blendT)
+            } else exprPreset.params
+
+            // Subtle organic partner eye-line look-at tracking
+            if (inst.customExpressionOverride == null && orderedChars.size > 1 && abs(expr.pupilX) < 0.08f) {
+                val partner = orderedChars
+                    .filter { it.characterId != inst.characterId }
+                    .minByOrNull { abs((charScreenX[it.characterId] ?: it.x) - normX) }
+                if (partner != null) {
+                    val dx = (charScreenX[partner.characterId] ?: partner.x) - normX
+                    val targetPupil = (dx * 1.4f).coerceIn(-0.42f, 0.42f)
+                    expr = expr.copy(pupilX = if (facingRight) targetPupil else -targetPupil)
+                }
+            }
+
+            // Organic procedural auto-blink (never blinks when eyes already squeezed shut or dizzy)
+            if (expr.leftEyeOpen > 0.35f && expr.rightEyeOpen > 0.35f && !expr.showDizzySpirals) {
+                val blink = AnimationMath.autoBlinkFactor(charModel.id.hashCode(), timeMs)
+                if (blink < 0.99f) {
+                    expr = expr.copy(
+                        leftEyeOpen = (expr.leftEyeOpen * blink).coerceAtLeast(0.06f),
+                        rightEyeOpen = (expr.rightEyeOpen * blink).coerceAtLeast(0.06f)
+                    )
+                }
+            }
+
+            val pose = blendedPose
+
+            // Apply automatic lip-sync mouth modulation: recorded waveform priority, then bilingual phoneme-to-viseme engine
             val isSpeakingDialogue = activeDialogue?.characterId == inst.characterId
             val activeAudio = scene.audioClips.firstOrNull {
                 it.characterId == inst.characterId && timeMs in it.startMs..(it.startMs + it.durationMs)
@@ -144,15 +218,9 @@ object AnimationRenderer {
                     else -> VisemeShape.WIDE_OPEN
                 }
                 expr = expr.copy(mouthShape = viseme, mouthOpen = amp.coerceIn(0f, 1f))
-            } else if (isSpeakingDialogue) {
-                val osc = abs(sin((timeMs * 0.015).toFloat()))
-                val viseme = when {
-                    osc < 0.2f -> VisemeShape.CLOSED
-                    osc < 0.5f -> VisemeShape.TALKING
-                    osc < 0.8f -> VisemeShape.SLIGHTLY_OPEN
-                    else -> VisemeShape.WIDE_OPEN
-                }
-                expr = expr.copy(mouthShape = viseme, mouthOpen = osc * 0.82f)
+            } else if (isSpeakingDialogue && activeDialogue != null) {
+                val (viseme, open) = LipSyncEngine.visemeForDialogue(activeDialogue, timeMs)
+                expr = expr.copy(mouthShape = viseme, mouthOpen = open)
             }
 
             // Ground shadow
@@ -278,6 +346,65 @@ object AnimationRenderer {
             textPaint.color = Color.argb(alpha, 255, 159, 67)
             textPaint.textSize = (h * 0.09f).coerceIn(28f, 96f)
             canvas.drawText(renderTitleCard, w / 2f, h / 2f + textPaint.textSize * 0.3f, textPaint)
+        }
+
+        // 9. Optional Ending Credits Card
+        val outroStart = (scene.durationMs - 1600L).coerceAtLeast(0L)
+        if (!renderOutroCard.isNullOrBlank() && timeMs >= outroStart) {
+            val p = ((timeMs - outroStart).toFloat() / 1600f).coerceIn(0f, 1f)
+            val alpha = (AnimationMath.applyEasing(p, com.example.msa7.core.EasingCurve.EASE_OUT) * 245).toInt()
+            fillPaint.color = Color.argb(alpha, 10, 13, 20)
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+            textPaint.color = Color.argb(alpha, 255, 255, 255)
+            textPaint.textSize = (h * 0.068f).coerceIn(22f, 68f)
+            canvas.drawText(renderOutroCard, w / 2f, h * 0.46f, textPaint)
+            textPaint.color = Color.argb(alpha, 34, 211, 238)
+            textPaint.textSize = (h * 0.036f).coerceIn(14f, 34f)
+            canvas.drawText("Created with 2D MSA 7 Studio", w / 2f, h * 0.56f, textPaint)
+        }
+
+        // 10. Scene Transition Overlays
+        sceneTransitionInProgress?.let { p ->
+            renderTransitionOverlay(canvas, w, h, scene.transition, 1f - p.coerceIn(0f, 1f))
+        }
+        sceneTransitionOutProgress?.let { p ->
+            renderTransitionOverlay(canvas, w, h, scene.transition, p.coerceIn(0f, 1f))
+        }
+    }
+
+    /**
+     * Renders deterministic cinematic transitions for both live preview and MP4 exporter.
+     */
+    fun renderTransitionOverlay(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        transition: SceneTransition,
+        progress: Float
+    ) {
+        val p = progress.coerceIn(0f, 1f)
+        if (p <= 0.01f || transition == SceneTransition.CUT) return
+        when (transition) {
+            SceneTransition.CUT -> {}
+            SceneTransition.FADE_BLACK -> {
+                fillPaint.color = Color.argb((p * 255).toInt(), 8, 10, 16)
+                canvas.drawRect(0f, 0f, w, h, fillPaint)
+            }
+            SceneTransition.CROSS_DISSOLVE -> {
+                fillPaint.color = Color.argb((p * 195).toInt(), 20, 26, 40)
+                canvas.drawRect(0f, 0f, w, h, fillPaint)
+            }
+            SceneTransition.SLIDE_LEFT -> {
+                val barW = w * p
+                fillPaint.color = Color.rgb(12, 16, 26)
+                canvas.drawRect(w - barW, 0f, w, h, fillPaint)
+                fillPaint.color = Color.rgb(255, 159, 67)
+                canvas.drawRect(w - barW, 0f, (w - barW + 6f).coerceAtMost(w), h, fillPaint)
+            }
+            SceneTransition.ZOOM_IN -> {
+                fillPaint.color = Color.argb((p * 220).toInt(), 248, 250, 252)
+                canvas.drawRect(0f, 0f, w, h, fillPaint)
+            }
         }
     }
 
@@ -897,13 +1024,27 @@ object AnimationRenderer {
         )
         links.forEach { (a, b) -> canvas.drawLine(a.x, a.y, b.x, b.y, strokePaint) }
 
-        val pts = listOf(j.hip, j.chest, j.headCenter, j.elbowL, j.handL, j.elbowR, j.handR, j.kneeL, j.footL, j.kneeR, j.footR)
-        pts.forEach { p ->
+        val fkPts = listOf(j.hip, j.chest, j.headCenter, j.elbowL, j.elbowR, j.kneeL, j.kneeR)
+        fkPts.forEach { p ->
             fillPaint.color = if (isSelected) Color.rgb(255, 159, 67) else boneColor
-            canvas.drawCircle(p.x, p.y, 7f, fillPaint)
+            canvas.drawCircle(p.x, p.y, 6f, fillPaint)
             strokePaint.color = Color.WHITE
-            strokePaint.strokeWidth = 1.8f
-            canvas.drawCircle(p.x, p.y, 7f, strokePaint)
+            strokePaint.strokeWidth = 1.6f
+            canvas.drawCircle(p.x, p.y, 6f, strokePaint)
+        }
+
+        // Larger cyan/gold IK End-Effector drag handles on hands & feet
+        val ikHandles = listOf(j.handL, j.handR, j.footL, j.footR)
+        ikHandles.forEach { p ->
+            if (isSelected) {
+                fillPaint.color = Color.argb(80, 34, 211, 238)
+                canvas.drawCircle(p.x, p.y, 16f, fillPaint)
+                strokePaint.color = Color.rgb(34, 211, 238)
+                strokePaint.strokeWidth = 2.6f
+                canvas.drawCircle(p.x, p.y, 14f, strokePaint)
+            }
+            fillPaint.color = if (isSelected) Color.rgb(255, 159, 67) else boneColor
+            canvas.drawCircle(p.x, p.y, 8f, fillPaint)
         }
     }
 

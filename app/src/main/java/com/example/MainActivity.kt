@@ -102,10 +102,14 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
     val activeScene by vm.activeScene.collectAsStateWithLifecycle()
     val selectedProjectId by vm.selectedProjectId.collectAsStateWithLifecycle()
     val selectedCharId by vm.selectedCharacterId.collectAsStateWithLifecycle()
+    val selectedClipId by vm.selectedClipId.collectAsStateWithLifecycle()
+    val continuityIssues by vm.continuityIssues.collectAsStateWithLifecycle()
     val isPlaying by vm.isPlaying.collectAsStateWithLifecycle()
     val playheadMs by vm.playheadMs.collectAsStateWithLifecycle()
     val canUndo by vm.canUndo.collectAsStateWithLifecycle()
     val canRedo by vm.canRedo.collectAsStateWithLifecycle()
+    val undoLabel by vm.undoLabel.collectAsStateWithLifecycle()
+    val redoLabel by vm.redoLabel.collectAsStateWithLifecycle()
     val activeCelIndex by vm.activeCelIndex.collectAsStateWithLifecycle()
     val aiState by vm.aiState.collectAsStateWithLifecycle()
     val pendingDirective by vm.pendingDirective.collectAsStateWithLifecycle()
@@ -194,6 +198,7 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onOpenScene = vm::openSceneInStudio,
                                         onAddScene = vm::addSceneToProject,
                                         onSaveScreenplay = vm::updateProjectScreenplay,
+                                        onAssembleScriptScene = vm::assembleScriptIntoProjectScene,
                                         onAiAnalyzeScript = vm::runAiScriptAnalysis,
                                         onExportArchiveJson = vm::exportArchiveJson,
                                         onNavigate = vm::navigate,
@@ -264,10 +269,14 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         customExpressions = customExpressions,
                                         customActions = customActions,
                                         selectedCharId = selectedCharId,
+                                        selectedClipId = selectedClipId,
+                                        continuityIssues = continuityIssues,
                                         isPlaying = isPlaying,
                                         playheadMs = playheadMs,
                                         canUndo = canUndo,
                                         canRedo = canRedo,
+                                        undoLabel = undoLabel,
+                                        redoLabel = redoLabel,
                                         activeCelIndex = activeCelIndex,
                                         aiState = aiState,
                                         pendingDirective = pendingDirective,
@@ -279,10 +288,27 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onRedo = vm::redo,
                                         onSaveNow = vm::saveActiveSceneNow,
                                         onSelectChar = vm::selectCharacterOnStage,
-                                        onMutateScene = { fn -> vm.mutateScene(true, fn) },
+                                        onSelectClip = vm::selectClip,
+                                        onMutateScene = { pushUndo, label, fn -> vm.mutateScene(pushUndo, label, fn) },
                                         onAddCharacterToStage = vm::addCharacterToStage,
                                         onAddProp = vm::addPropToStage,
+                                        onUpdateProp = { id, fn -> vm.updateProp(id, true, fn) },
+                                        onDeleteProp = vm::deleteProp,
+                                        onAttachProp = vm::attachPropToChar,
                                         onAddKeyframeClip = { a, e -> vm.addTimelineKeyframeClip(a, e) },
+                                        onUpdateClip = vm::updateClip,
+                                        onShiftClip = vm::shiftClip,
+                                        onSplitClip = vm::splitClipAtPlayhead,
+                                        onDuplicateClip = vm::duplicateClip,
+                                        onDeleteClip = vm::deleteClip,
+                                        onAddCameraKey = vm::addCameraKeyframeAtPlayhead,
+                                        onDeleteCameraKey = vm::deleteCameraKeyframe,
+                                        onAddDialogue = vm::addDialogueLine,
+                                        onDeleteDialogue = vm::deleteDialogueLine,
+                                        onCapturePoseAsAction = vm::captureManualPoseAsCustomAction,
+                                        onApplyQaFix = vm::applyContinuityFix,
+                                        onFixAllQa = vm::fixAllContinuityIssues,
+                                        onAssembleScriptOffline = vm::assembleSceneFromScript,
                                         onInteraction = vm::applyTwoCharacterInteraction,
                                         onSetActiveCel = vm::setActiveCelIndex,
                                         onAddCel = vm::addCelFrame,
@@ -307,6 +333,8 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         exports = exports,
                                         exportState = exportState,
                                         onStartExport = vm::startMp4Export,
+                                        onSetSceneTransition = vm::setSceneTransition,
+                                        onMoveSceneOrder = vm::moveSceneOrder,
                                         onDismissState = vm::clearExportState
                                     )
                                 }
