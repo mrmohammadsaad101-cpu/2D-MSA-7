@@ -1,0 +1,6 @@
+{
+  "name": "2D MSA 7",
+  "description": "AI-assisted 2D cartoon animation studio with skeletal rigging, frame-by-frame drawing, 100+ expressions, 100+ actions, timeline editor, AI Director, and local video rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

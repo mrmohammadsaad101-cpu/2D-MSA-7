@@ -1,0 +1,1840 @@
+MASTER DEVELOPMENT PROMPT — 2D MSA 7
+
+Complete AI-Assisted 2D Cartoon Animation Studio for Android
+
+You are an expert Android software architect, animation-engine developer, 2D character animator, AI integration engineer, UI/UX designer, and multimedia production engineer.
+
+Your task is to design and build a comprehensive native Android application named 2D MSA 7.
+
+This application must function as a complete 2D cartoon creation and animation studio, combining AI-assisted production with extensive manual creative controls.
+
+This is not a text-to-video application.
+
+ABSOLUTELY DO NOT USE AI VIDEO GENERATION MODELS OR TEXT-TO-VIDEO SERVICES.
+
+The application must generate actual animated videos by assembling reusable characters, backgrounds, objects, character actions, facial expressions, keyframes, skeletal movements, frame-by-frame drawings, camera movements, dialogue, and sound through its own animation and rendering engine.
+
+AI should create and manipulate the assets and animation instructions. The application's animation engine must execute those instructions and render the actual animation.
+
+The user must always retain full creative control.
+
+---
+
+PART 1 — FUNDAMENTAL PRODUCT REQUIREMENTS
+
+Build a native Android application with the following characteristics:
+
+1. Support traditional 2D cartoon styles.
+2. Support anime and manga-inspired styles.
+3. Support additional customizable visual styles.
+4. Support AI-assisted character creation.
+5. Support manual character creation and drawing.
+6. Support imported character artwork.
+7. Support unlimited practical character creation.
+8. Support large libraries of reusable facial expressions.
+9. Support large libraries of reusable character actions and movements.
+10. Support custom action creation.
+11. Support custom facial expression creation.
+12. Support skeletal animation.
+13. Support frame-by-frame animation.
+14. Support hybrid animation combining both methods.
+15. Support AI-directed scene creation.
+16. Support complete manual animation.
+17. Support backgrounds, props, objects, and environments.
+18. Support character-to-character interactions.
+19. Support character-to-object interactions.
+20. Support dialogue, voice acting, and lip synchronization.
+21. Support drawing and painting.
+22. Support a professional animation timeline.
+23. Support video editing and rendering.
+24. Support complete cartoon episodes and animated series.
+25. Support saving, reopening, editing, and exporting projects.
+
+The application must not impose arbitrary hard-coded quotas on the number of characters, backgrounds, expressions, actions, animation clips, or projects.
+
+Actual limits should be determined by available device storage, memory, processing resources, and optional cloud storage.
+
+Do not create buttons that look functional but do nothing.
+
+Do not substitute essential functionality with static mockups, placeholder screens, or simulated animations.
+
+If a feature cannot be implemented completely in the initial development stage, create its proper architecture, explain the limitation, and implement the functional parts that are possible.
+
+---
+
+PART 2 — TECHNOLOGY AND ARCHITECTURE
+
+Build a native Android application.
+
+Preferred technologies:
+
+- Kotlin.
+- Jetpack Compose.
+- Android-compatible drawing and graphics APIs.
+- A dedicated 2D animation and rendering engine.
+- Firebase Authentication, where appropriate.
+- Cloud Firestore for project metadata and synchronization.
+- Cloud Storage for optional asset backups.
+- Room database for local project metadata.
+- Android local file storage for project assets.
+- Gemini API for AI intelligence and supported asset generation.
+- Android-compatible audio processing.
+- Android MediaCodec and/or FFmpeg for video rendering.
+
+Do not implement the entire animation editor using ordinary Compose UI components. Use a dedicated rendering surface for the animation canvas and preview.
+
+Keep the animation engine independent of the interface.
+
+Create modular architecture so that future developers can improve individual systems without rewriting the entire application.
+
+Suggested modules:
+
+1. app
+2. core
+3. ai
+4. projects
+5. characters
+6. drawing
+7. assets
+8. rigging
+9. animation
+10. expressions
+11. actions
+12. scenes
+13. timeline
+14. audio
+15. video
+16. storage
+17. export
+
+Use appropriate architectural patterns, dependency injection, repositories, and clear separation between presentation, business logic, and data.
+
+Do not expose private API keys inside the Android application.
+
+Use secure backend services for privileged API operations.
+
+Make AI model selection configurable. Do not permanently hard-code a model that may become unavailable.
+
+---
+
+PART 3 — APPLICATION NAVIGATION AND INTERFACE
+
+Create a polished, modern, professional interface.
+
+The design should resemble a serious creative animation application rather than a generic AI chatbot.
+
+Use a consistent visual design system, attractive icons, intuitive controls, clear typography, and a dark-theme option.
+
+Support portrait and landscape orientations.
+
+Make the interface mobile-first, but use the additional space available on larger Android screens.
+
+Main navigation:
+
+1. Home / Projects.
+2. Characters.
+3. Asset Library.
+4. Animation Studio.
+5. Production / Export.
+
+Include access to settings, AI assistance, tutorials, and project management.
+
+Home screen
+
+Display:
+
+- Create New Project.
+- Recent Projects.
+- My Characters.
+- My Backgrounds.
+- My Animation Library.
+- My Actions.
+- My Facial Expressions.
+- Imported Assets.
+- Exported Videos.
+- Settings.
+
+Allow users to organize projects into folders.
+
+Provide project search, sorting, duplication, renaming, deletion, and recovery.
+
+---
+
+PART 4 — PROJECT AND SERIES MANAGEMENT
+
+Users must be able to create complete animated series.
+
+A project can contain:
+
+- Series title.
+- Description.
+- Cover artwork.
+- Visual style.
+- Characters.
+- Character outfits.
+- Locations.
+- Backgrounds.
+- Props.
+- Actions.
+- Facial expressions.
+- Animation templates.
+- Screenplays.
+- Episodes.
+- Scenes.
+- Dialogue.
+- Audio.
+- Exported videos.
+
+Allow multiple episodes inside one series.
+
+Allow multiple scenes inside each episode.
+
+Allow assets to be reused across different episodes and projects.
+
+A character created in one project must be importable into another project without losing its identity or animation assets.
+
+Script management
+
+Support:
+
+- Writing stories inside the app.
+- Writing screenplays.
+- Importing TXT.
+- Importing DOCX.
+- Importing PDF.
+- Organizing stories into chapters.
+- Dividing screenplays into scenes.
+- Converting prose into screenplay format.
+- AI screenplay analysis.
+- Dialogue editing.
+- Scene descriptions.
+- Character identification.
+
+Provide three script-processing options:
+
+A. Preserve the original screenplay exactly.
+
+B. Improve the screenplay while preserving its meaning.
+
+C. Adapt a novel or story into an animation-ready screenplay.
+
+Never silently modify the user's original writing.
+
+---
+
+PART 5 — CHARACTER FACTORY
+
+This is one of the most important modules.
+
+Create a sophisticated character creation and editing studio.
+
+Users must be able to create characters through three methods.
+
+Method A: AI character creation
+
+Users describe their desired character in natural language.
+
+Example:
+
+"Create a friendly middle-aged Egyptian cartoon man with short black hair, a moustache, a slightly large nose, and a blue shirt. Traditional colorful 2D cartoon style."
+
+AI generates the character artwork.
+
+Provide iterative editing.
+
+Allow users to request changes to individual features without unnecessarily regenerating the entire character.
+
+Method B: Import existing artwork
+
+Allow users to import:
+
+- PNG.
+- JPEG.
+- WebP.
+- SVG where supported.
+
+Support transparent images.
+
+Allow an imported character illustration to be converted into a reusable character asset.
+
+Provide automatic background removal where supported.
+
+Provide AI-assisted separation of body parts.
+
+Method C: Manual character creation
+
+Provide tools to assemble and draw original characters.
+
+Allow editing of:
+
+- Head shape.
+- Face.
+- Eyes.
+- Eyebrows.
+- Nose.
+- Mouth.
+- Ears.
+- Hair.
+- Neck.
+- Torso.
+- Arms.
+- Hands.
+- Fingers.
+- Legs.
+- Feet.
+- Clothing.
+- Shoes.
+- Accessories.
+- Individual colors.
+
+Allow users to create entirely original designs.
+
+Character identity management
+
+Each character must have a permanent identity and unique identifier.
+
+Store:
+
+- Character name.
+- Description.
+- Reference artwork.
+- Visual attributes.
+- Body proportions.
+- Face design.
+- Hair.
+- Clothing.
+- Alternative outfits.
+- Expressions.
+- Actions.
+- Rigging information.
+- Animation clips.
+- Voice settings.
+
+Create character reference sheets containing:
+
+- Front view.
+- Side view.
+- Back view.
+- Three-quarter view.
+- Facial close-up.
+- Expression sheet.
+- Pose sheet.
+
+Maintain character consistency between scenes and episodes.
+
+Never replace a saved character with an unrelated newly generated design.
+
+Character library
+
+Provide:
+
+- Unlimited practical character creation.
+- Search.
+- Folders.
+- Tags.
+- Favorites.
+- Duplicate.
+- Character variations.
+- Outfit variations.
+- Import and export.
+- Character preview.
+
+---
+
+PART 6 — FACIAL EXPRESSION FACTORY
+
+THIS IS A MAJOR PRIORITY.
+
+Build a large, comprehensive, expandable facial expression library.
+
+Do not limit users to a small collection of basic emotions.
+
+The system must support both preset expressions and unlimited custom expression creation.
+
+A. Built-in expression library
+
+Organize expressions into categories.
+
+1. Happiness
+
+- Happy.
+- Very happy.
+- Smiling.
+- Big smile.
+- Gentle smile.
+- Laughing.
+- Laughing uncontrollably.
+- Chuckling.
+- Grinning.
+- Excited.
+- Delighted.
+- Cheerful.
+- Amused.
+- Proud.
+- Satisfied.
+- Relieved.
+- Playful.
+- Mischievous.
+- Smiling nervously.
+- Sarcastic smile.
+
+2. Sadness
+
+- Sad.
+- Very sad.
+- Crying.
+- Heavy crying.
+- Tears in eyes.
+- Disappointed.
+- Heartbroken.
+- Depressed expression.
+- Lonely.
+- Worried.
+- Melancholic.
+- Pouting.
+- Trying not to cry.
+- Emotionally exhausted.
+
+3. Anger
+
+- Angry.
+- Furious.
+- Extremely furious.
+- Annoyed.
+- Irritated.
+- Frustrated.
+- Enraged.
+- Aggressive expression.
+- Scowling.
+- Glaring.
+- Grinding teeth.
+- Suppressed anger.
+- Angry smile.
+- Disgusted anger.
+
+4. Surprise
+
+- Surprised.
+- Extremely surprised.
+- Shocked.
+- Astonished.
+- Stunned.
+- Confused surprise.
+- Unexpected realization.
+- Jaw dropped.
+- Eyes widened.
+- Startled.
+
+5. Fear
+
+- Scared.
+- Terrified.
+- Panicking.
+- Nervous.
+- Anxious.
+- Worried.
+- Suspicious.
+- Paranoid.
+- Uncomfortable.
+- Shivering with fear.
+
+6. Disgust
+
+- Disgusted.
+- Extremely disgusted.
+- Repulsed.
+- Unimpressed.
+- Annoyed by something unpleasant.
+- Grossed out.
+
+7. Thinking and intelligence
+
+- Thinking.
+- Deeply thinking.
+- Concentrating.
+- Calculating.
+- Remembering.
+- Curious.
+- Doubtful.
+- Questioning.
+- Realizing something.
+- Having an idea.
+- Understanding.
+- Confused.
+- Puzzled.
+- Suspicious.
+
+8. Social expressions
+
+- Polite smile.
+- Fake smile.
+- Sarcastic smile.
+- Embarrassed.
+- Shy.
+- Flirting.
+- Friendly.
+- Disrespectful.
+- Condescending.
+- Smug.
+- Arrogant.
+- Innocent.
+- Guilty.
+- Lying.
+- Pretending.
+- Awkward smile.
+
+9. Physical states
+
+- Sleepy.
+- Exhausted.
+- Bored.
+- Sick.
+- Dizzy.
+- In pain.
+- Unconscious.
+- Relaxed.
+- Calm.
+- Determined.
+- Focused.
+
+10. Additional emotional expressions
+
+Include expressions for jealousy, envy, admiration, gratitude, disbelief, curiosity, disappointment, embarrassment, hesitation, confusion, relief, triumph, suspicion, and mixed emotions.
+
+The initial library must contain at least 100 distinct named expression presets, using reusable expression parameters and compatible visual assets.
+
+These presets must actually function, not simply appear as names in a menu.
+
+B. Individual facial controls
+
+Allow independent control of:
+
+- Left eyebrow.
+- Right eyebrow.
+- Left eye.
+- Right eye.
+- Eyelids.
+- Eye direction.
+- Pupil position.
+- Pupil size.
+- Blinking.
+- Nose where supported.
+- Mouth.
+- Jaw.
+- Lips.
+- Teeth.
+- Tongue.
+- Cheeks.
+- Facial deformation.
+
+Support asymmetrical expressions.
+
+For example, one eyebrow can be raised while the other remains lowered.
+
+C. Mouth shape library
+
+Include reusable mouth shapes for:
+
+- Closed.
+- Slightly open.
+- Wide open.
+- Smiling.
+- Frowning.
+- Rounded.
+- Teeth visible.
+- Upper teeth visible.
+- Lower lip.
+- Tongue visible.
+- Talking.
+- Shouting.
+- Laughing.
+- Crying.
+
+Support configurable viseme sets for lip synchronization.
+
+D. Custom expression creator
+
+Users must be able to:
+
+1. Select a character.
+2. Modify individual facial elements.
+3. Adjust expression intensity.
+4. Preview the result.
+5. Save the expression.
+6. Give it a custom name.
+7. Assign tags.
+8. Organize it into categories.
+9. Animate transitions.
+10. Reuse it in any scene.
+
+E. AI expression generation
+
+Users can type:
+
+"Make this character look suspicious while pretending to be happy."
+
+AI should produce an expression using the character's existing visual identity.
+
+Preserve the original artwork.
+
+Allow manual correction.
+
+---
+
+PART 7 — ACTION FACTORY
+
+THIS IS ANOTHER MAJOR PRIORITY.
+
+Build a large reusable character action and movement library.
+
+The application must support preset actions, custom actions, AI-assisted actions, and manually animated actions.
+
+Actions must be reusable across compatible characters.
+
+A. Built-in action library
+
+Create a comprehensive categorized library.
+
+1. Idle and standing
+
+- Idle.
+- Breathing.
+- Looking around.
+- Blinking.
+- Shifting weight.
+- Standing confidently.
+- Standing nervously.
+- Standing impatiently.
+- Stretching.
+- Scratching head.
+- Crossing arms.
+- Hands on hips.
+- Hands behind back.
+- Looking down.
+- Looking up.
+
+2. Walking
+
+- Normal walking.
+- Slow walking.
+- Fast walking.
+- Walking confidently.
+- Walking sadly.
+- Walking angrily.
+- Walking nervously.
+- Walking while talking.
+- Walking backward.
+- Walking sideways.
+- Sneaking.
+- Limping.
+- Tired walking.
+- Walking while carrying an object.
+- Walking while looking around.
+
+3. Running
+
+- Normal running.
+- Fast running.
+- Sprinting.
+- Running nervously.
+- Running away.
+- Running toward someone.
+- Running while looking backward.
+- Running with an object.
+- Exhausted running.
+- Slowing down.
+- Stopping suddenly.
+
+4. Sitting and resting
+
+- Sitting normally.
+- Sitting nervously.
+- Sitting comfortably.
+- Sitting impatiently.
+- Sitting on a chair.
+- Sitting on the floor.
+- Sitting on a sofa.
+- Leaning forward.
+- Leaning backward.
+- Crossing legs.
+- Standing up.
+- Sitting down.
+- Falling into a chair.
+- Lying down.
+- Getting up.
+
+5. Hand and arm gestures
+
+- Waving.
+- Pointing.
+- Thumbs up.
+- Thumbs down.
+- Clapping.
+- Raising hand.
+- Shaking finger.
+- Shrugging.
+- Crossing arms.
+- Open arms.
+- Hands on head.
+- Facepalm.
+- Covering face.
+- Covering mouth.
+- Touching chin.
+- Scratching head.
+- Handshake gesture.
+- Giving an object.
+- Receiving an object.
+- Holding an object.
+
+6. Emotional body acting
+
+- Laughing.
+- Crying.
+- Trembling.
+- Shivering.
+- Celebrating.
+- Cheering.
+- Screaming.
+- Shouting.
+- Sighing.
+- Sobbing.
+- Frustrated gesture.
+- Angry gesture.
+- Embarrassed movement.
+- Nervous fidgeting.
+- Jumping with excitement.
+- Collapsing from exhaustion.
+
+7. Jumping and falling
+
+- Small jump.
+- High jump.
+- Long jump.
+- Jumping backward.
+- Landing.
+- Tripping.
+- Slipping.
+- Falling forward.
+- Falling backward.
+- Falling sideways.
+- Getting knocked down.
+- Getting back up.
+- Rolling on the floor.
+
+8. Combat and action
+
+- Punching.
+- Kicking.
+- Dodging.
+- Blocking.
+- Ducking.
+- Jumping attack.
+- Defensive stance.
+- Fighting stance.
+- Throwing a punch.
+- Receiving an impact.
+- Stumbling backward.
+- Pushing.
+- Pulling.
+- Grabbing.
+- Releasing.
+- Running away.
+
+9. Dancing and entertainment
+
+- Simple dancing.
+- Happy dancing.
+- Celebration dance.
+- Funny dancing.
+- Head movement to music.
+- Clapping to rhythm.
+- Spinning.
+- Bowing.
+- Performing.
+- Playing an instrument.
+
+10. Interaction actions
+
+- Shaking hands.
+- Hugging.
+- High five.
+- Handing over an object.
+- Taking an object.
+- Pointing at another character.
+- Looking at another character.
+- Turning toward another character.
+- Pushing another character.
+- Pulling another character.
+- Sitting beside someone.
+- Helping someone stand.
+- Waving goodbye.
+- Greeting someone.
+
+11. Object interaction
+
+- Opening a door.
+- Closing a door.
+- Opening a drawer.
+- Picking up an object.
+- Putting down an object.
+- Drinking from a cup.
+- Eating.
+- Reading a book.
+- Using a phone.
+- Typing.
+- Writing.
+- Holding a bag.
+- Carrying a box.
+- Sitting on furniture.
+- Turning a handle.
+- Pressing a button.
+
+12. Head and eye movements
+
+- Looking left.
+- Looking right.
+- Looking up.
+- Looking down.
+- Looking behind.
+- Turning head.
+- Nodding.
+- Shaking head.
+- Tilting head.
+- Following a moving object.
+- Looking at another character.
+- Avoiding eye contact.
+- Rolling eyes.
+
+B. Large action library requirements
+
+The initial library must include at least 100 distinct named action presets, organized into the categories above.
+
+Where appropriate, provide different variations:
+
+- Slow.
+- Normal.
+- Fast.
+- Exaggerated.
+- Subtle.
+- Happy.
+- Sad.
+- Angry.
+- Nervous.
+- Tired.
+
+Use parameterized skeletal animation templates and actual keyframe sequences.
+
+Do not create fake buttons or duplicate menu entries merely to reach the required library size.
+
+Each action must have usable animation data or a functional procedural animation definition.
+
+C. Action editing
+
+Every action should support:
+
+- Duration.
+- Speed.
+- Intensity.
+- Direction.
+- Starting pose.
+- Ending pose.
+- Looping.
+- Reversing.
+- Blending.
+- Keyframe editing.
+- Motion interpolation.
+- Transition to another action.
+
+D. Custom action creator
+
+Users can manually create an action using:
+
+- Skeletal movements.
+- Keyframes.
+- Frame-by-frame drawings.
+- Body-part transformations.
+- Facial expressions.
+- Camera movement.
+
+Save the result as a reusable custom action.
+
+E. AI action creator
+
+Users can describe an action in natural language.
+
+Example:
+
+"Make this character walk slowly, look behind him twice, become frightened, and suddenly run away."
+
+AI should:
+
+1. Understand the requested movement.
+2. Break it into smaller animation steps.
+3. Select appropriate existing action templates.
+4. Configure the animation parameters.
+5. Combine the movements.
+6. Add facial expressions.
+7. Generate an editable timeline.
+8. Preview the result.
+
+The user must be able to edit every generated movement.
+
+---
+
+PART 8 — SKELETAL ANIMATION SYSTEM
+
+Build a genuine 2D skeletal animation system.
+
+Support:
+
+- Bone creation.
+- Joint creation.
+- Bone hierarchy.
+- Parent-child relationships.
+- Forward kinematics.
+- Inverse kinematics.
+- Rotation limits.
+- Position constraints.
+- Mesh deformation where supported.
+- Weight painting.
+- Skinning.
+- Attachment points.
+- Reusable rigs.
+- Rig templates.
+
+Support separate controls for:
+
+- Head.
+- Neck.
+- Torso.
+- Shoulders.
+- Upper arms.
+- Elbows.
+- Forearms.
+- Wrists.
+- Hands.
+- Fingers.
+- Hips.
+- Thighs.
+- Knees.
+- Lower legs.
+- Ankles.
+- Feet.
+
+Support facial rigging for eyes, eyebrows, mouth, jaw, and cheeks.
+
+Provide automatic rigging assistance using AI.
+
+AI should detect suggested body parts and joint positions, but the user must approve and correct the rig.
+
+Support different character body types.
+
+Do not assume all characters have identical anatomy.
+
+---
+
+PART 9 — FRAME-BY-FRAME ANIMATION
+
+Build a proper frame-by-frame drawing animation system.
+
+Features:
+
+- Drawing canvas.
+- Frame timeline.
+- Onion skinning.
+- Previous-frame preview.
+- Next-frame preview.
+- Frame duplication.
+- Frame deletion.
+- Frame insertion.
+- Frame duration.
+- Exposure management.
+- Animation looping.
+- Multiple drawing layers.
+- Brush tools.
+- Eraser.
+- Selection tools.
+- Copy and paste.
+- Transform tools.
+- Zoom and pan.
+- Undo and redo.
+
+Support configurable frame rates.
+
+Provide optional frame interpolation assistance, while preserving manual frame editing.
+
+Allow importing generated poses into the frame-by-frame workflow.
+
+---
+
+PART 10 — HYBRID ANIMATION
+
+Combine skeletal and frame-by-frame animation in the same character and scene.
+
+Examples:
+
+- Use skeletal animation for walking.
+- Use frame-by-frame animation for a complex facial reaction.
+- Use skeletal animation for arm movements.
+- Use hand-drawn frames for a dramatic action.
+- Use frame-by-frame effects combined with skeletal character movement.
+
+Allow users to switch between animation methods where technically compatible.
+
+Preserve timing and synchronization.
+
+---
+
+PART 11 — DRAWING AND PAINTING STUDIO
+
+Build a proper digital drawing and painting application inside the app.
+
+Tools
+
+- Pencil.
+- Pen.
+- Brush.
+- Marker.
+- Eraser.
+- Line tool.
+- Rectangle.
+- Circle.
+- Polygon.
+- Selection.
+- Lasso.
+- Transform.
+- Fill bucket.
+- Color picker.
+- Gradient.
+- Symmetry.
+- Stabilizer.
+
+Layers
+
+Support:
+
+- Unlimited practical layers.
+- Layer visibility.
+- Layer opacity.
+- Layer locking.
+- Layer duplication.
+- Layer grouping.
+- Layer reordering.
+- Layer merging.
+- Blending modes.
+- Clipping masks.
+- Alpha lock.
+
+Raster and vector artwork
+
+Support raster artwork and vector artwork.
+
+Use raster for painted illustrations and textures.
+
+Use vector for scalable cartoon shapes and clean outlines.
+
+Allow importing PNG, JPEG, WebP, and SVG where supported.
+
+Preserve transparency.
+
+---
+
+PART 12 — BACKGROUND FACTORY
+
+Create a dedicated background creation and editing studio.
+
+Support:
+
+- AI background generation.
+- Manual drawing.
+- Image importing.
+- Background removal.
+- Layer separation.
+- Perspective adjustments.
+- Lighting adjustments.
+- Color correction.
+- Weather variations.
+- Day and night variations.
+- Depth layers.
+- Parallax movement.
+- Camera-specific views.
+
+Create reusable locations.
+
+For example, one house can have:
+
+- Living room.
+- Kitchen.
+- Bedroom.
+- Exterior.
+- Garden.
+- Entrance.
+
+Allow multiple camera views of the same location.
+
+Maintain visual continuity between variations.
+
+---
+
+PART 13 — OBJECT AND PROP FACTORY
+
+Create a dedicated object library.
+
+Support creation and importing of:
+
+- Furniture.
+- Doors.
+- Windows.
+- Cars.
+- Motorcycles.
+- Bicycles.
+- Phones.
+- Computers.
+- Books.
+- Food.
+- Bags.
+- Tools.
+- Household items.
+- Trees.
+- Plants.
+- Decorative objects.
+- Vehicles.
+- Clothing accessories.
+
+Each object must support:
+
+- Position.
+- Rotation.
+- Scale.
+- Layers.
+- Animation.
+- Attachment points.
+- Recoloring where appropriate.
+- Duplication.
+- Reuse.
+
+Support object interactions.
+
+Examples:
+
+A character can pick up a phone, open a door, hold a cup, or sit on a chair.
+
+Objects must be able to follow character hands or other attachment points.
+
+---
+
+PART 14 — SCENE BUILDER
+
+Create an advanced scene composition system.
+
+Each scene contains:
+
+- Background.
+- Characters.
+- Objects.
+- Props.
+- Character positions.
+- Character actions.
+- Facial expressions.
+- Camera.
+- Dialogue.
+- Audio.
+- Lighting.
+- Visual effects.
+
+Allow multiple characters in the same scene.
+
+Support:
+
+- Character interaction.
+- Character-to-object interaction.
+- Relative positioning.
+- Layer ordering.
+- Foreground and background.
+- Character entrance and exit.
+- Camera framing.
+- Scene duplication.
+- Scene templates.
+
+Create a reusable scene library.
+
+---
+
+PART 15 — AI DIRECTOR
+
+The AI Director is the central intelligence of the application.
+
+It must transform natural-language instructions and screenplay scenes into structured, editable animation instructions.
+
+It must not generate finished video clips.
+
+AI Director modes
+
+Automatic mode
+
+AI selects existing characters, backgrounds, props, actions, expressions, and camera movements.
+
+It creates a complete editable scene.
+
+Assisted mode
+
+AI proposes changes and waits for user approval.
+
+Manual mode
+
+AI only acts when the user explicitly requests assistance.
+
+AI capabilities
+
+1. Script analysis.
+2. Character recognition.
+3. Scene identification.
+4. Background selection.
+5. Object selection.
+6. Character positioning.
+7. Action selection.
+8. Custom action generation.
+9. Facial expression selection.
+10. Custom expression generation.
+11. Dialogue assignment.
+12. Lip-sync preparation.
+13. Camera direction.
+14. Lighting suggestions.
+15. Scene transitions.
+16. Continuity checking.
+
+Example
+
+User instruction:
+
+"Ahmed enters the room angrily, throws his bag onto the sofa, looks at Mahmoud, and starts shouting."
+
+AI should:
+
+1. Identify Ahmed and Mahmoud.
+2. Select the existing room background.
+3. Select Ahmed's character asset.
+4. Select the appropriate walking action.
+5. Apply an angry expression.
+6. Animate the character entering.
+7. Select the bag object.
+8. Create a throwing movement.
+9. Animate the bag.
+10. Make Ahmed turn toward Mahmoud.
+11. Apply an angry shouting expression.
+12. Add dialogue and mouth movements if supplied.
+13. Generate camera shots.
+14. Assemble all actions on the timeline.
+
+Everything must remain editable.
+
+Asset reuse
+
+AI must search the existing project library before generating new assets.
+
+If a suitable character already exists, use it.
+
+If a suitable action exists, reuse it.
+
+If a suitable expression exists, reuse it.
+
+Do not generate duplicate assets unnecessarily.
+
+AI editing commands
+
+Support natural-language instructions such as:
+
+- Make him angry.
+- Make her smile.
+- Change the walking speed.
+- Make the character turn around.
+- Make both characters look at each other.
+- Add a handshake.
+- Move the camera closer.
+- Make the scene darker.
+- Change the background.
+- Add a third character.
+- Make the movement more exaggerated.
+- Replace only the facial expression.
+
+AI should modify only the requested elements.
+
+Provide undo and change history.
+
+Structured animation commands
+
+AI should produce structured data referencing actual project assets.
+
+Define a stable animation instruction schema containing:
+
+- Project ID.
+- Scene ID.
+- Character ID.
+- Asset IDs.
+- Action IDs.
+- Expression IDs.
+- Starting and ending times.
+- Positions.
+- Rotations.
+- Scales.
+- Keyframes.
+- Camera instructions.
+- Audio references.
+- Dependencies.
+
+Validate the instructions before execution.
+
+Do not execute arbitrary AI-generated code.
+
+---
+
+PART 16 — CHARACTER INTERACTION ENGINE
+
+Create a system for coordinating multiple characters.
+
+Support:
+
+- Handshakes.
+- Hugs.
+- High fives.
+- Giving and receiving objects.
+- Sitting together.
+- Walking together.
+- Arguing.
+- Pointing at each other.
+- Pushing and pulling.
+- Fighting choreography.
+- Helping someone stand.
+- Greeting and saying goodbye.
+
+Coordinate the movement and positioning of both characters.
+
+Allow manual correction of interaction timing, body positions, and attachment points.
+
+---
+
+PART 17 — CAMERA AND CINEMATOGRAPHY
+
+Create a dedicated camera system.
+
+Support:
+
+- Wide shots.
+- Medium shots.
+- Close-ups.
+- Extreme close-ups.
+- Over-the-shoulder shots.
+- Tracking shots.
+- Panning.
+- Tilting.
+- Zooming.
+- Camera rotation.
+- Smooth transitions.
+- Camera keyframes.
+- Multiple cameras or shot sequences where appropriate.
+
+Provide an AI camera director.
+
+Allow manual control of every camera movement.
+
+---
+
+PART 18 — LIGHTING AND VISUAL EFFECTS
+
+Support:
+
+- Daylight.
+- Night lighting.
+- Warm lighting.
+- Cold lighting.
+- Dramatic lighting.
+- Shadows.
+- Highlights.
+- Glow.
+- Blur.
+- Motion effects.
+- Particles.
+- Rain.
+- Snow.
+- Smoke.
+- Dust.
+- Fire-like visual effects.
+- Cartoon impact effects.
+
+Allow effects to be animated and edited.
+
+Do not rely on AI video generation for visual effects.
+
+---
+
+PART 19 — AUDIO AND VOICE ACTING STUDIO
+
+Build a dedicated audio production system.
+
+Support:
+
+- Recording voice directly.
+- Importing audio.
+- AI voice generation.
+- Multiple character voices.
+- Voice assignment.
+- Pitch adjustment.
+- Speed adjustment.
+- Emotional delivery.
+- Dialogue editing.
+- Audio trimming.
+- Volume adjustment.
+- Fade in.
+- Fade out.
+- Noise reduction where supported.
+- Background music.
+- Sound effects.
+- Multiple audio tracks.
+- Waveform display.
+
+Support different languages and accents where available.
+
+Include Arabic and English language support.
+
+Investigate support for Egyptian Arabic voices.
+
+Character voices
+
+Each character can have a saved voice profile.
+
+The same character should retain the same voice across episodes unless the user changes it.
+
+Lip synchronization
+
+Analyze audio and synchronize mouth movements using reusable viseme shapes.
+
+Allow manual correction.
+
+Support automatic dialogue timing.
+
+Voice generation must be optional. Users must be able to create silent cartoons.
+
+---
+
+PART 20 — PROFESSIONAL ANIMATION TIMELINE
+
+Create a complete editable timeline.
+
+Tracks should include:
+
+- Background.
+- Character tracks.
+- Character body animation.
+- Facial animation.
+- Expressions.
+- Actions.
+- Objects.
+- Camera.
+- Dialogue.
+- Sound effects.
+- Music.
+- Visual effects.
+
+Support:
+
+- Keyframes.
+- Keyframe interpolation.
+- Easing.
+- Copy and paste.
+- Duplicate.
+- Delete.
+- Move.
+- Scale.
+- Rotation.
+- Opacity.
+- Timing adjustments.
+- Animation looping.
+- Clip trimming.
+- Clip blending.
+- Frame-by-frame editing.
+- Audio synchronization.
+
+Allow frame-rate configuration.
+
+Provide a responsive mobile timeline with pinch-to-zoom, horizontal scrolling, collapsible tracks, and contextual editing panels.
+
+---
+
+PART 21 — VIDEO EDITING AND EXPORT
+
+Build a connected final video editing workspace.
+
+Support:
+
+- Scene ordering.
+- Scene trimming.
+- Transitions.
+- Intro and outro.
+- Titles.
+- Credits.
+- Subtitles.
+- Music.
+- Audio mixing.
+- Color adjustments.
+- Overlays.
+- Video preview.
+
+Export options:
+
+Resolution:
+
+- 480p.
+- 720p.
+- 1080p.
+- Higher resolutions where device capabilities permit.
+
+Aspect ratios:
+
+- 16:9.
+- 9:16.
+- 1:1.
+- 4:5.
+
+Frame rates:
+
+- 12 FPS.
+- 24 FPS.
+- 25 FPS.
+- 30 FPS.
+- 60 FPS.
+
+Support MP4 export and audio export.
+
+Allow rendering:
+
+- Entire episodes.
+- Individual scenes.
+- Selected time ranges.
+- Preview versions.
+
+Show rendering progress.
+
+Support interruption recovery and resumable rendering where possible.
+
+Ensure that exported files are playable and saved to a user-accessible location.
+
+---
+
+PART 22 — STORAGE AND OFFLINE FUNCTIONALITY
+
+The application must use a local-first approach.
+
+Manual editing must not require an internet connection.
+
+Offline features should include:
+
+- Opening existing projects.
+- Drawing.
+- Character editing.
+- Manual rigging.
+- Manual animation.
+- Frame-by-frame animation.
+- Timeline editing.
+- Manual scene composition.
+- Local rendering where supported.
+
+Online connectivity is needed for AI operations and cloud synchronization.
+
+Support:
+
+- Automatic saving.
+- Project recovery.
+- Local asset storage.
+- Asset caching.
+- Optional cloud backup.
+- Synchronization.
+- Project archive export.
+- Project archive import.
+- Duplicate project.
+- Version history.
+
+Use a structured project format that stores editable animation data, not just flattened video files.
+
+---
+
+PART 23 — PERFORMANCE AND MOBILE OPTIMIZATION
+
+The application must be optimized for Android phones.
+
+Important requirements:
+
+- Smooth canvas interaction.
+- Responsive drawing tools.
+- Efficient rendering.
+- Asset caching.
+- Memory management.
+- Image compression.
+- Background task management.
+- Preview quality settings.
+- Large project handling.
+- Autosave.
+- Recovery after crashes.
+- Rendering progress indicators.
+
+Use GPU acceleration where appropriate.
+
+Avoid loading every high-resolution asset into memory simultaneously.
+
+Support lower-end devices through adjustable preview quality.
+
+Do not sacrifice project integrity when the device runs out of memory.
+
+---
+
+PART 24 — MULTILINGUAL SUPPORT
+
+Prepare the application for:
+
+- English.
+- Arabic.
+
+Support right-to-left layouts for Arabic.
+
+Use proper Arabic text rendering and text input.
+
+Support Arabic dialogue and subtitles.
+
+Keep translation strings separate from the application code.
+
+The initial language can be English, with Arabic available through settings.
+
+---
+
+PART 25 — SECURITY, PRIVACY, AND USER RIGHTS
+
+- Secure user authentication where accounts are enabled.
+- Secure API communication.
+- Never embed private server keys in the app.
+- Protect saved projects.
+- Allow project export and deletion.
+- Allow optional cloud synchronization.
+- Make AI usage transparent.
+- Clearly identify AI-generated assets.
+- Respect user ownership of original artwork and scripts.
+- Do not claim ownership of user-created content.
+- Avoid unauthorized use of copyrighted character assets.
+- Provide clear information about third-party AI service limitations and terms.
+
+---
+
+PART 26 — UI/UX QUALITY REQUIREMENTS
+
+The interface must be professional and intuitive.
+
+Do not overcrowd the mobile screen.
+
+The animation workspace should use:
+
+- Full-screen canvas.
+- Collapsible timeline.
+- Context-sensitive property panel.
+- Tool drawers.
+- Quick action menus.
+- Searchable asset libraries.
+- Touch-friendly controls.
+
+Provide:
+
+- Dark mode.
+- Light mode.
+- Undo and redo.
+- Contextual help.
+- Tooltips.
+- Tutorials.
+- Autosave indicators.
+- Clear error messages.
+- Loading states.
+- Progress indicators.
+
+Make the experience suitable for both beginners and experienced animators.
+
+---
+
+PART 27 — DEVELOPMENT AND IMPLEMENTATION REQUIREMENTS
+
+Do not attempt to create the entire application as a collection of disconnected mockup screens.
+
+Build a real application with a functioning architecture.
+
+Work incrementally while preserving the complete product vision.
+
+First: architecture and project setup
+
+1. Establish the native Android project.
+2. Define module boundaries.
+3. Define the project data format.
+4. Implement local storage.
+5. Implement navigation.
+6. Implement the animation engine foundation.
+7. Create the reusable asset system.
+
+Second: functional animation foundation
+
+1. Drawing canvas.
+2. Layer management.
+3. Character creation.
+4. Character asset management.
+5. Basic skeletal rigging.
+6. Basic frame-by-frame animation.
+7. Timeline.
+8. Playback.
+9. Local rendering.
+
+Third: advanced creative tools
+
+1. Large expression library.
+2. Large action library.
+3. Expression editor.
+4. Action editor.
+5. Advanced rigging.
+6. Hybrid animation.
+7. Background and object factories.
+8. Scene composition.
+9. Character interaction.
+
+Fourth: AI integration
+
+1. Gemini integration.
+2. AI character creation.
+3. AI asset creation.
+4. AI expression generation.
+5. AI action generation.
+6. Script analysis.
+7. AI Director.
+8. Structured animation commands.
+9. Selective regeneration.
+
+Fifth: production tools
+
+1. Audio studio.
+2. Voice integration.
+3. Lip synchronization.
+4. Video editing.
+5. Export.
+6. Cloud backup.
+7. Performance optimization.
+
+These are implementation milestones, not permission to omit the other requirements.
+
+Design the architecture to accommodate the entire product from the beginning.
+
+If the environment or response limits prevent completing everything in one session, continue development through coherent stages. Do not silently remove requirements.
+
+---
+
+PART 28 — REQUIRED INITIAL LIBRARIES
+
+The initial application must include meaningful, usable starter libraries.
+
+At minimum:
+
+- 100+ distinct facial expression presets.
+- 100+ distinct body action presets.
+- Extensive mouth and viseme shapes.
+- Multiple walking and running cycles.
+- Multiple idle and standing animations.
+- Multiple gestures.
+- Multiple emotional body movements.
+- Multiple sitting and standing transitions.
+- Multiple jumping and falling actions.
+- Multiple interaction actions.
+- Multiple object interaction actions.
+
+The action and expression libraries must be expandable indefinitely in practical terms.
+
+Provide a search field, categories, tags, favorites, and previews.
+
+Do not confuse a large menu of labels with a real animation library.
+
+Each preset must have actual associated data, procedural animation, compatible artwork, or usable keyframes.
+
+Allow users to save their own presets and import compatible asset packs.
+
+---
+
+PART 29 — QUALITY ASSURANCE AND ACCEPTANCE TESTING
+
+Before declaring any feature complete, test it.
+
+Verify that:
+
+1. A user can create and save a character.
+2. A user can reopen that character.
+3. Character appearance remains consistent.
+4. A character can be rigged.
+5. Bones and joints respond correctly.
+6. A character can perform a walking cycle.
+7. A custom action can be saved and reused.
+8. Facial expressions can be modified and saved.
+9. Expression transitions can be animated.
+10. Frame-by-frame animation works.
+11. Hybrid animation works.
+12. Backgrounds can be reused.
+13. Objects can be attached to characters.
+14. Multiple characters can interact.
+15. AI can generate an editable animation plan.
+16. AI can modify one selected element without destroying unrelated work.
+17. The timeline plays correctly.
+18. Audio synchronization works.
+19. Videos render correctly.
+20. Projects survive closing and reopening the application.
+21. Manual editing works offline.
+22. Project export and import preserve editable content.
+
+Do not claim that a feature is complete unless it has been implemented and tested.
+
+---
+
+PART 30 — FINAL INSTRUCTIONS TO GOOGLE AI STUDIO
+
+You are building 2D MSA 7, a complete Android 2D animation studio.
+
+The most important priorities are:
+
+1. A powerful, reusable character creation system.
+2. Large libraries of facial expressions and character actions.
+3. A real drawing and painting studio.
+4. Skeletal animation.
+5. Frame-by-frame animation.
+6. Hybrid animation.
+7. A powerful editable timeline.
+8. AI-directed scene creation.
+9. Full manual control.
+10. Actual video rendering without AI video generation.
+
+Do not replace the animation engine with AI-generated video clips.
+
+Do not make the application dependent on paid AI services for manual animation.
+
+Do not create fake functionality.
+
+Do not impose arbitrary limits on creative assets.
+
+Do not make AI-generated scenes uneditable.
+
+Do not regenerate existing characters unnecessarily.
+
+Do not discard existing user work when AI makes changes.
+
+Always preserve the original artwork and provide undo functionality.
+
+Build a professional, scalable, maintainable Android application.
+
+If a requested feature is too complex for immediate implementation, establish the correct architecture and implement it in a clear, documented development stage rather than pretending it is already functional.
+
+FINAL PRODUCT VISION
+
+2D MSA 7 should allow a person to create an entire original cartoon series using original characters, custom environments, reusable actions, facial expressions, dialogue, and animation.
+
+A user should be able to work entirely manually, entirely with AI assistance, or combine the two approaches.
+
+AI should accelerate animation production. It must never replace the animation engine or take creative control away from the user.
+
+The final result must be an actual cartoon animation production studio, not merely an AI image generator, video generator, or collection of mockup screens.
+
+Begin by examining the available Android development environment, establishing the architecture, and implementing the first functional foundation of 2D MSA 7. Clearly report what is implemented, what has been tested, and what remains.

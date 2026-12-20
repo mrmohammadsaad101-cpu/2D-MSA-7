@@ -1,0 +1,889 @@
+package com.example.msa7.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.example.msa7.actions.ActionLibrary
+import com.example.msa7.ai.Msa7AiService
+import com.example.msa7.audio.AudioStudioEngine
+import com.example.msa7.core.ActionCategory
+import com.example.msa7.core.ActionMotionKind
+import com.example.msa7.core.ActionPreset
+import com.example.msa7.core.AiSceneDirective
+import com.example.msa7.core.AspectRatioOption
+import com.example.msa7.core.AudioClip
+import com.example.msa7.core.BackgroundAsset
+import com.example.msa7.core.BonePose
+import com.example.msa7.core.CameraState
+import com.example.msa7.core.CelFrame
+import com.example.msa7.core.CharacterModel
+import com.example.msa7.core.CharacterTimelineClip
+import com.example.msa7.core.DialogueLine
+import com.example.msa7.core.DrawingLayer
+import com.example.msa7.core.DrawingStroke
+import com.example.msa7.core.ExportRecord
+import com.example.msa7.core.ExportResolution
+import com.example.msa7.core.ExpressionCategory
+import com.example.msa7.core.ExpressionParams
+import com.example.msa7.core.FacialExpressionPreset
+import com.example.msa7.core.LightingPreset
+import com.example.msa7.core.ProjectModel
+import com.example.msa7.core.PropKind
+import com.example.msa7.core.SceneCharacterInstance
+import com.example.msa7.core.SceneModel
+import com.example.msa7.core.SceneProp
+import com.example.msa7.core.ScriptProcessMode
+import com.example.msa7.core.StudioStyle
+import com.example.msa7.core.WeatherFx
+import com.example.msa7.expressions.ExpressionLibrary
+import com.example.msa7.storage.Msa7Database
+import com.example.msa7.storage.Msa7Repository
+import com.example.msa7.storage.StudioPreferences
+import com.example.msa7.storage.StudioSettings
+import com.example.msa7.video.Mp4VideoExporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "StudioViewModel"
+
+enum class StudioDestination(val labelEn: String, val labelAr: String) {
+    HOME("Home", "الرئيسية"),
+    CHARACTERS("Cast", "الشخصيات"),
+    ASSETS("Library", "المكتبة"),
+    STUDIO("Studio", "الاستوديو"),
+    EXPORT("Export", "التصدير")
+}
+
+sealed interface AiTaskState {
+    data object Idle : AiTaskState
+    data class Loading(val label: String) : AiTaskState
+    data class Success(val message: String) : AiTaskState
+    data class Error(val message: String) : AiTaskState
+}
+
+sealed interface ExportTaskState {
+    data object Idle : ExportTaskState
+    data class Rendering(val progress: Float, val status: String) : ExportTaskState
+    data class Done(val record: ExportRecord) : ExportTaskState
+    data class Error(val message: String) : ExportTaskState
+}
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = Msa7Database.getInstance(application)
+    private val repo = Msa7Repository(db.dao())
+    private val prefs = StudioPreferences(application)
+    private val ai = Msa7AiService()
+    val audioEngine = AudioStudioEngine(application)
+
+    val settings: StateFlow<StudioSettings> = prefs.settings.stateIn(
+        viewModelScope, SharingStarted.Eagerly, StudioSettings()
+    )
+
+    val projects: StateFlow<List<ProjectModel>> = repo.projects.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val characters: StateFlow<List<CharacterModel>> = repo.characters.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val customExpressions: StateFlow<List<FacialExpressionPreset>> = repo.customExpressions.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val customActions: StateFlow<List<ActionPreset>> = repo.customActions.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val backgrounds: StateFlow<List<BackgroundAsset>> = repo.backgrounds.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val allScenes: StateFlow<List<SceneModel>> = repo.allScenes.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val exports: StateFlow<List<ExportRecord>> = repo.exports.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    val allExpressions: StateFlow<List<FacialExpressionPreset>> = customExpressions.combine(
+        MutableStateFlow(ExpressionLibrary.builtIn)
+    ) { custom, builtIn -> custom + builtIn }.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), ExpressionLibrary.builtIn
+    )
+
+    val allActions: StateFlow<List<ActionPreset>> = customActions.combine(
+        MutableStateFlow(ActionLibrary.builtIn)
+    ) { custom, builtIn -> custom + builtIn }.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), ActionLibrary.builtIn
+    )
+
+    private val _currentDest = MutableStateFlow(StudioDestination.HOME)
+    val currentDest: StateFlow<StudioDestination> = _currentDest.asStateFlow()
+
+    private val _selectedProjectId = MutableStateFlow<String?>(null)
+    val selectedProjectId: StateFlow<String?> = _selectedProjectId.asStateFlow()
+
+    private val _activeScene = MutableStateFlow<SceneModel?>(null)
+    val activeScene: StateFlow<SceneModel?> = _activeScene.asStateFlow()
+
+    private val _selectedCharacterId = MutableStateFlow<String?>(null)
+    val selectedCharacterId: StateFlow<String?> = _selectedCharacterId.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _playheadMs = MutableStateFlow(0L)
+    val playheadMs: StateFlow<Long> = _playheadMs.asStateFlow()
+
+    private val _aiState = MutableStateFlow<AiTaskState>(AiTaskState.Idle)
+    val aiState: StateFlow<AiTaskState> = _aiState.asStateFlow()
+
+    private val _pendingDirective = MutableStateFlow<AiSceneDirective?>(null)
+    val pendingDirective: StateFlow<AiSceneDirective?> = _pendingDirective.asStateFlow()
+
+    private val _exportState = MutableStateFlow<ExportTaskState>(ExportTaskState.Idle)
+    val exportState: StateFlow<ExportTaskState> = _exportState.asStateFlow()
+
+    private val _isRecordingAudio = MutableStateFlow(false)
+    val isRecordingAudio: StateFlow<Boolean> = _isRecordingAudio.asStateFlow()
+
+    private val _recordingLevel = MutableStateFlow(0f)
+    val recordingLevel: StateFlow<Float> = _recordingLevel.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _activeCelIndex = MutableStateFlow(0)
+    val activeCelIndex: StateFlow<Int> = _activeCelIndex.asStateFlow()
+
+    private val _bgBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val bgBitmaps: StateFlow<Map<String, Bitmap>> = _bgBitmaps.asStateFlow()
+
+    private val _charBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val charBitmaps: StateFlow<Map<String, Bitmap>> = _charBitmaps.asStateFlow()
+
+    private val undoStack = ArrayDeque<SceneModel>()
+    private val redoStack = ArrayDeque<SceneModel>()
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    private var playbackJob: Job? = null
+    private var recordingSampleJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            repo.ensureStarterData()
+            loadBundledBackgrounds()
+        }
+        viewModelScope.launch {
+            allScenes.collect { scenes ->
+                if (_activeScene.value == null && scenes.isNotEmpty()) {
+                    val first = scenes.first()
+                    _activeScene.value = first
+                    _selectedProjectId.value = first.projectId
+                    _selectedCharacterId.value = first.characters.firstOrNull()?.characterId
+                }
+            }
+        }
+    }
+
+    private suspend fun loadBundledBackgrounds() = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        val map = mutableMapOf<String, Bitmap>()
+        val pairs = listOf(
+            "bg_living_room" to R.drawable.img_bg_living_room_1797783827069,
+            "bg_street_cafe" to R.drawable.img_bg_street_1797783830020,
+            "bg_night_rooftop" to R.drawable.img_bg_studio_night_1797783827938
+        )
+        pairs.forEach { (id, resId) ->
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                BitmapFactory.decodeResource(ctx.resources, resId, opts)?.let { map[id] = it }
+            }
+        }
+        _bgBitmaps.value = map
+    }
+
+    fun cacheImportedBitmap(key: String, uri: Uri, isBackground: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val ctx = getApplication<Application>()
+                ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                    val bmp = BitmapFactory.decodeStream(stream)
+                    if (bmp != null) {
+                        if (isBackground) {
+                            _bgBitmaps.value = _bgBitmaps.value + (key to bmp)
+                        } else {
+                            _charBitmaps.value = _charBitmaps.value + (key to bmp)
+                        }
+                    }
+                }
+            }.onFailure { Log.e(TAG, "Failed to decode imported image", it) }
+        }
+    }
+
+    fun navigate(dest: StudioDestination) { _currentDest.value = dest }
+    fun clearToast() { _toastMessage.value = null }
+    fun clearAiState() { _aiState.value = AiTaskState.Idle }
+    fun clearExportState() { _exportState.value = ExportTaskState.Idle }
+
+    fun selectProject(projectId: String) {
+        _selectedProjectId.value = projectId
+        val firstScene = allScenes.value.firstOrNull { it.projectId == projectId }
+        if (firstScene != null) {
+            _activeScene.value = firstScene
+            _playheadMs.value = 0L
+            _selectedCharacterId.value = firstScene.characters.firstOrNull()?.characterId
+            undoStack.clear(); redoStack.clear(); syncUndoFlags()
+        }
+    }
+
+    fun openSceneInStudio(scene: SceneModel) {
+        _selectedProjectId.value = scene.projectId
+        _activeScene.value = scene
+        _playheadMs.value = 0L
+        _selectedCharacterId.value = scene.characters.firstOrNull()?.characterId
+        undoStack.clear(); redoStack.clear(); syncUndoFlags()
+        _currentDest.value = StudioDestination.STUDIO
+    }
+
+    fun createProject(title: String, description: String, style: StudioStyle, folder: String, coverBgId: String) {
+        viewModelScope.launch {
+            val proj = ProjectModel(
+                id = Msa7Repository.newId("proj"),
+                title = title.ifBlank { "Untitled Series" },
+                description = description,
+                style = style,
+                folder = folder.ifBlank { "Series" },
+                coverBgId = coverBgId,
+                fps = settings.value.defaultFps
+            )
+            repo.saveProject(proj)
+            val firstChar = characters.value.firstOrNull()
+            val scene = SceneModel(
+                id = Msa7Repository.newId("scene"),
+                projectId = proj.id,
+                title = "Scene 1 — Opening",
+                backgroundId = coverBgId,
+                durationMs = 8000L,
+                fps = proj.fps,
+                characters = if (firstChar != null) listOf(
+                    SceneCharacterInstance(firstChar.id, x = 0.45f, y = 0.84f, scale = 0.95f)
+                ) else emptyList()
+            )
+            repo.saveScene(scene)
+            openSceneInStudio(scene)
+            _toastMessage.value = "Created \"${proj.title}\""
+        }
+    }
+
+    fun duplicateProject(project: ProjectModel) {
+        viewModelScope.launch {
+            val newProj = project.copy(
+                id = Msa7Repository.newId("proj"),
+                title = "${project.title} (Copy)",
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+            repo.saveProject(newProj)
+            allScenes.value.filter { it.projectId == project.id }.forEach { s ->
+                repo.saveScene(s.copy(id = Msa7Repository.newId("scene"), projectId = newProj.id))
+            }
+            _toastMessage.value = "Duplicated \"${project.title}\""
+        }
+    }
+
+    fun renameProject(project: ProjectModel, newTitle: String) {
+        if (newTitle.isBlank()) return
+        viewModelScope.launch {
+            repo.saveProject(project.copy(title = newTitle.trim(), updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun deleteProject(id: String) {
+        viewModelScope.launch {
+            repo.deleteProject(id)
+            if (_selectedProjectId.value == id) {
+                _selectedProjectId.value = null
+                _activeScene.value = allScenes.value.firstOrNull { it.projectId != id }
+            }
+            _toastMessage.value = "Project deleted"
+        }
+    }
+
+    fun addSceneToProject(projectId: String, title: String) {
+        viewModelScope.launch {
+            val existing = allScenes.value.filter { it.projectId == projectId }
+            val firstChar = characters.value.firstOrNull()
+            val scene = SceneModel(
+                id = Msa7Repository.newId("scene"),
+                projectId = projectId,
+                episodeNumber = 1,
+                sceneNumber = existing.size + 1,
+                title = title.ifBlank { "Scene ${existing.size + 1}" },
+                backgroundId = backgrounds.value.firstOrNull()?.id ?: "bg_living_room",
+                durationMs = 8000L,
+                fps = settings.value.defaultFps,
+                characters = if (firstChar != null) listOf(
+                    SceneCharacterInstance(firstChar.id, x = 0.48f, y = 0.84f, scale = 0.95f)
+                ) else emptyList()
+            )
+            repo.saveScene(scene)
+            openSceneInStudio(scene)
+        }
+    }
+
+    fun updateProjectScreenplay(project: ProjectModel, text: String) {
+        viewModelScope.launch {
+            repo.saveProject(project.copy(screenplay = text, updatedAt = System.currentTimeMillis()))
+            _toastMessage.value = "Screenplay saved"
+        }
+    }
+
+    fun exportArchiveJson(project: ProjectModel): String {
+        val projScenes = allScenes.value.filter { it.projectId == project.id }
+        return repo.exportProjectArchive(project, projScenes, characters.value)
+    }
+
+    // Characters
+    fun saveCharacter(c: CharacterModel) {
+        viewModelScope.launch {
+            repo.saveCharacter(c)
+            _toastMessage.value = "Saved ${c.name}"
+        }
+    }
+
+    fun deleteCharacter(id: String) {
+        viewModelScope.launch {
+            repo.deleteCharacter(id)
+            _toastMessage.value = "Character removed"
+        }
+    }
+
+    // Expressions & Actions
+    fun saveCustomExpression(preset: FacialExpressionPreset) {
+        viewModelScope.launch {
+            repo.saveCustomExpression(preset.copy(isCustom = true))
+            _toastMessage.value = "Saved expression \"${preset.name}\""
+        }
+    }
+
+    fun saveCustomAction(preset: ActionPreset) {
+        viewModelScope.launch {
+            repo.saveCustomAction(preset.copy(isCustom = true))
+            _toastMessage.value = "Saved action \"${preset.name}\""
+        }
+    }
+
+    fun addBackground(bg: BackgroundAsset) {
+        viewModelScope.launch {
+            repo.saveBackground(bg)
+            _toastMessage.value = "Added background \"${bg.name}\""
+        }
+    }
+
+    // Scene Mutation with Full Undo / Redo + Autosave
+    fun mutateScene(pushUndo: Boolean = true, transform: (SceneModel) -> SceneModel) {
+        val cur = _activeScene.value ?: return
+        if (pushUndo) {
+            undoStack.addLast(cur)
+            if (undoStack.size > 30) undoStack.removeFirst()
+            redoStack.clear()
+        }
+        val next = transform(cur).copy(updatedAt = System.currentTimeMillis())
+        _activeScene.value = next
+        syncUndoFlags()
+        if (settings.value.autosaveEnabled) {
+            viewModelScope.launch { repo.saveScene(next) }
+        }
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val cur = _activeScene.value ?: return
+        redoStack.addLast(cur)
+        val prev = undoStack.removeLast()
+        _activeScene.value = prev
+        syncUndoFlags()
+        viewModelScope.launch { repo.saveScene(prev) }
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val cur = _activeScene.value ?: return
+        undoStack.addLast(cur)
+        val next = redoStack.removeLast()
+        _activeScene.value = next
+        syncUndoFlags()
+        viewModelScope.launch { repo.saveScene(next) }
+    }
+
+    private fun syncUndoFlags() {
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = redoStack.isNotEmpty()
+    }
+
+    fun saveActiveSceneNow() {
+        val cur = _activeScene.value ?: return
+        viewModelScope.launch {
+            repo.saveScene(cur)
+            _toastMessage.value = "Scene saved locally"
+        }
+    }
+
+    fun selectCharacterOnStage(characterId: String?) {
+        _selectedCharacterId.value = characterId
+    }
+
+    fun setActiveCelIndex(index: Int) {
+        val max = (_activeScene.value?.celFrames?.lastIndex ?: 0).coerceAtLeast(0)
+        _activeCelIndex.value = index.coerceIn(0, max)
+    }
+
+    fun addCelFrame(duplicateCurrent: Boolean = false) {
+        mutateScene { s ->
+            val frames = s.celFrames.toMutableList()
+            val newIdx = frames.size
+            val newFrame = if (duplicateCurrent && frames.isNotEmpty()) {
+                val src = frames[_activeCelIndex.value.coerceIn(0, frames.lastIndex)]
+                src.copy(index = newIdx)
+            } else {
+                CelFrame(index = newIdx)
+            }
+            frames.add(newFrame)
+            _activeCelIndex.value = newIdx
+            s.copy(celFrames = frames)
+        }
+    }
+
+    fun deleteCurrentCelFrame() {
+        mutateScene { s ->
+            if (s.celFrames.size <= 1) return@mutateScene s
+            val idx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val updated = s.celFrames.toMutableList().apply { removeAt(idx) }
+                .mapIndexed { i, f -> f.copy(index = i) }
+            _activeCelIndex.value = (idx - 1).coerceAtLeast(0)
+            s.copy(celFrames = updated)
+        }
+    }
+
+    fun addStrokeToActiveCel(layerIdx: Int, stroke: DrawingStroke) {
+        mutateScene { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            val lIdx = layerIdx.coerceIn(0, frame.layers.lastIndex)
+            val layer = frame.layers[lIdx]
+            if (layer.locked) return@mutateScene s
+            val newLayer = layer.copy(strokes = layer.strokes + stroke)
+            val newLayers = frame.layers.toMutableList().apply { set(lIdx, newLayer) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun popLastStroke(layerIdx: Int) {
+        mutateScene { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            val lIdx = layerIdx.coerceIn(0, frame.layers.lastIndex)
+            val layer = frame.layers[lIdx]
+            if (layer.strokes.isEmpty()) return@mutateScene s
+            val newLayer = layer.copy(strokes = layer.strokes.dropLast(1))
+            val newLayers = frame.layers.toMutableList().apply { set(lIdx, newLayer) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun clearActiveCelLayer(layerIdx: Int) {
+        mutateScene { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            val lIdx = layerIdx.coerceIn(0, frame.layers.lastIndex)
+            val newLayer = frame.layers[lIdx].copy(strokes = emptyList())
+            val newLayers = frame.layers.toMutableList().apply { set(lIdx, newLayer) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun addCelLayer(name: String) {
+        mutateScene { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            val newLayers = frame.layers + DrawingLayer(name = name)
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun toggleCelLayerVisibility(layerIdx: Int) {
+        mutateScene { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            if (layerIdx !in frame.layers.indices) return@mutateScene s
+            val l = frame.layers[layerIdx]
+            val newLayers = frame.layers.toMutableList().apply { set(layerIdx, l.copy(visible = !l.visible)) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    // Scene helpers
+    fun addCharacterToStage(charId: String) {
+        mutateScene { s ->
+            if (s.characters.any { it.characterId == charId }) return@mutateScene s
+            val xPos = (0.25f + (s.characters.size * 0.22f)).coerceIn(0.18f, 0.85f)
+            val next = s.characters + SceneCharacterInstance(
+                characterId = charId, x = xPos, y = 0.84f, scale = 0.95f,
+                facingRight = s.characters.isEmpty(), zOrder = s.characters.size + 1
+            )
+            _selectedCharacterId.value = charId
+            s.copy(characters = next)
+        }
+    }
+
+    fun addPropToStage(kind: PropKind, attachToCharId: String? = null) {
+        mutateScene { s ->
+            val p = SceneProp(
+                kind = kind,
+                x = 0.5f,
+                y = if (kind == PropKind.SOFA || kind == PropKind.CHAIR) 0.78f else 0.72f,
+                attachedCharacterId = attachToCharId,
+                attachedHand = if (attachToCharId != null) "R" else null,
+                colorHex = when (kind) {
+                    PropKind.SOFA -> 0xFF0F766E
+                    PropKind.BAG -> 0xFF92400E
+                    PropKind.BALL -> 0xFFEA580C
+                    else -> 0xFF475569
+                }
+            )
+            s.copy(props = s.props + p)
+        }
+    }
+
+    fun addTimelineKeyframeClip(actionId: String, expressionId: String, durMs: Long = 2400L) {
+        val charId = _selectedCharacterId.value ?: _activeScene.value?.characters?.firstOrNull()?.characterId ?: return
+        mutateScene { s ->
+            val start = _playheadMs.value.coerceIn(0L, (s.durationMs - 500L).coerceAtLeast(0L))
+            val end = (start + durMs).coerceAtMost(s.durationMs)
+            val inst = s.characters.firstOrNull { it.characterId == charId }
+            val action = ActionLibrary.findById(actionId, customActions.value)
+            val startX = inst?.x ?: 0.5f
+            val dir = if (inst?.facingRight == false) -1f else 1f
+            val endX = (startX + action.travelSpeedX * (durMs / 1000f) * dir).coerceIn(0.12f, 0.88f)
+            val clip = CharacterTimelineClip(
+                characterId = charId,
+                actionId = actionId,
+                expressionId = expressionId,
+                startMs = start,
+                endMs = end,
+                startX = startX,
+                endX = endX,
+                facingRight = inst?.facingRight ?: true
+            )
+            s.copy(clips = s.clips + clip)
+        }
+        _toastMessage.value = "Keyframe clip added"
+    }
+
+    fun applyTwoCharacterInteraction(interactionLabel: String, actionA: String, actionB: String, exprId: String) {
+        mutateScene { s ->
+            if (s.characters.size < 2) return@mutateScene s
+            val a = s.characters[0]
+            val b = s.characters[1]
+            val start = _playheadMs.value.coerceIn(0L, (s.durationMs - 1500L).coerceAtLeast(0L))
+            val end = (start + 2200L).coerceAtMost(s.durationMs)
+            val updatedChars = s.characters.mapIndexed { idx, ch ->
+                when (idx) {
+                    0 -> ch.copy(x = 0.36f, facingRight = true, activeActionId = actionA, activeExpressionId = exprId)
+                    1 -> ch.copy(x = 0.64f, facingRight = false, activeActionId = actionB, activeExpressionId = exprId)
+                    else -> ch
+                }
+            }
+            val newClips = listOf(
+                CharacterTimelineClip(characterId = a.characterId, actionId = actionA, expressionId = exprId, startMs = start, endMs = end, startX = 0.36f, endX = 0.38f, facingRight = true),
+                CharacterTimelineClip(characterId = b.characterId, actionId = actionB, expressionId = exprId, startMs = start, endMs = end, startX = 0.64f, endX = 0.62f, facingRight = false)
+            )
+            s.copy(characters = updatedChars, clips = s.clips + newClips)
+        }
+        _toastMessage.value = "Interaction \"$interactionLabel\" applied"
+    }
+
+    // Playback Loop
+    fun togglePlayback() {
+        if (_isPlaying.value) pausePlayback() else startPlayback()
+    }
+
+    fun startPlayback() {
+        if (playbackJob?.isActive == true) return
+        _isPlaying.value = true
+        playbackJob = viewModelScope.launch {
+            var last = System.currentTimeMillis()
+            while (_isPlaying.value) {
+                val now = System.currentTimeMillis()
+                val dt = (now - last).coerceIn(1L, 80L)
+                last = now
+                val dur = _activeScene.value?.durationMs?.coerceAtLeast(1000L) ?: 8000L
+                val next = _playheadMs.value + dt
+                _playheadMs.value = if (next >= dur) 0L else next
+                delay(16L)
+            }
+        }
+    }
+
+    fun pausePlayback() {
+        _isPlaying.value = false
+        playbackJob?.cancel()
+        playbackJob = null
+    }
+
+    fun seekTo(ms: Long) {
+        val dur = _activeScene.value?.durationMs ?: 8000L
+        _playheadMs.value = ms.coerceIn(0L, dur)
+    }
+
+    // Audio Studio
+    fun startVoiceRecording() {
+        runCatching {
+            audioEngine.startRecording("Voice Take")
+            _isRecordingAudio.value = true
+            recordingSampleJob = viewModelScope.launch {
+                audioEngine.sampleLoop { amp -> _recordingLevel.value = amp }
+            }
+        }.onFailure {
+            Log.e(TAG, "Failed to start voice recording", it)
+            _toastMessage.value = "Mic recording error: ${it.localizedMessage}"
+        }
+    }
+
+    fun stopVoiceRecording(characterId: String?) {
+        recordingSampleJob?.cancel()
+        _isRecordingAudio.value = false
+        _recordingLevel.value = 0f
+        val clip = audioEngine.stopRecording(characterId, "Voice ${System.currentTimeMillis() % 1000}") ?: return
+        mutateScene { s ->
+            s.copy(audioClips = s.audioClips + clip.copy(startMs = _playheadMs.value))
+        }
+        _toastMessage.value = "Voice recorded & lip-sync visemes mapped"
+    }
+
+    // Settings
+    fun setDarkMode(v: Boolean) { viewModelScope.launch { prefs.setDarkMode(v) } }
+    fun setArabicRtl(v: Boolean) { viewModelScope.launch { prefs.setArabicRtl(v) } }
+    fun setDefaultFps(v: Int) { viewModelScope.launch { prefs.setDefaultFps(v) } }
+    fun setAutosave(v: Boolean) { viewModelScope.launch { prefs.setAutosave(v) } }
+    fun setAiModel(v: String) { viewModelScope.launch { prefs.setAiModel(v) } }
+
+    // Firebase AI Logic Actions
+    fun runAiDirector(prompt: String, autoApply: Boolean) {
+        val scene = _activeScene.value ?: return
+        viewModelScope.launch {
+            _aiState.value = AiTaskState.Loading("AI Director analyzing scene & library…")
+            try {
+                val directive = ai.directScene(
+                    prompt = prompt,
+                    characters = characters.value,
+                    backgrounds = backgrounds.value,
+                    customExpressions = customExpressions.value,
+                    customActions = customActions.value,
+                    durationMs = scene.durationMs,
+                    preferredModel = settings.value.aiModelName
+                )
+                if (autoApply) {
+                    applyAiDirective(directive)
+                    _aiState.value = AiTaskState.Success(directive.summary)
+                } else {
+                    _pendingDirective.value = directive
+                    _aiState.value = AiTaskState.Success("Plan ready — review & apply below.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Director timed out", e)
+                _aiState.value = AiTaskState.Error("AI Director timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Director failed", e)
+                _aiState.value = AiTaskState.Error(e.localizedMessage ?: "AI Director request failed.")
+            }
+        }
+    }
+
+    fun applyAiDirective(d: AiSceneDirective) {
+        mutateScene { s ->
+            val allChars = characters.value
+            val updatedChars = s.characters.toMutableList()
+            val newClips = d.newClips.mapNotNull { ins ->
+                val ch = allChars.firstOrNull { it.name.equals(ins.characterName, ignoreCase = true) }
+                    ?: allChars.firstOrNull()
+                    ?: return@mapNotNull null
+                if (updatedChars.none { it.characterId == ch.id }) {
+                    updatedChars.add(SceneCharacterInstance(ch.id, x = ins.startX, y = 0.84f, scale = 0.95f, facingRight = ins.facingRight))
+                }
+                CharacterTimelineClip(
+                    characterId = ch.id,
+                    actionId = ins.actionId,
+                    expressionId = ins.expressionId,
+                    startMs = ins.startMs,
+                    endMs = ins.endMs,
+                    startX = ins.startX,
+                    endX = ins.endX,
+                    speed = ins.speed,
+                    intensity = ins.intensity,
+                    facingRight = ins.facingRight
+                )
+            }
+            val newDlg = d.newDialogue.mapNotNull { dl ->
+                val ch = allChars.firstOrNull { it.name.equals(dl.characterName, ignoreCase = true) }
+                    ?: allChars.firstOrNull() ?: return@mapNotNull null
+                DialogueLine(
+                    id = Msa7Repository.newId("dlg"),
+                    characterId = ch.id,
+                    text = dl.text,
+                    startMs = dl.startMs,
+                    durationMs = dl.durationMs,
+                    emotionTag = dl.emotionTag
+                )
+            }
+            val newProps = d.suggestedProps.map { k -> SceneProp(kind = k, x = 0.52f, y = 0.74f) }
+            s.copy(
+                backgroundId = d.backgroundId?.takeIf { id -> backgrounds.value.any { it.id == id } } ?: s.backgroundId,
+                lighting = d.lighting ?: s.lighting,
+                weatherFx = d.weatherFx ?: s.weatherFx,
+                camera = s.camera.copy(shotLabel = d.cameraShotLabel, zoom = d.cameraZoom, panX = d.cameraPanX),
+                characters = updatedChars,
+                clips = if (newClips.isNotEmpty()) newClips else s.clips,
+                dialogue = if (newDlg.isNotEmpty()) newDlg else s.dialogue,
+                props = if (newProps.isNotEmpty()) s.props + newProps else s.props
+            )
+        }
+        _pendingDirective.value = null
+        _toastMessage.value = "AI plan applied to editable timeline (Undo available)"
+    }
+
+    fun dismissPendingDirective() { _pendingDirective.value = null }
+
+    fun generateAiCharacter(prompt: String, onReady: (CharacterModel) -> Unit) {
+        viewModelScope.launch {
+            _aiState.value = AiTaskState.Loading("Designing character blueprint…")
+            try {
+                val c = ai.designCharacter(prompt, settings.value.aiModelName)
+                repo.saveCharacter(c)
+                onReady(c)
+                _aiState.value = AiTaskState.Success("Created character \"${c.name}\"")
+            } catch (e: TimeoutCancellationException) {
+                _aiState.value = AiTaskState.Error("Character generation timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Character creation failed", e)
+                _aiState.value = AiTaskState.Error(e.localizedMessage ?: "Character creation failed.")
+            }
+        }
+    }
+
+    fun generateAiExpression(prompt: String, onReady: (FacialExpressionPreset) -> Unit) {
+        viewModelScope.launch {
+            _aiState.value = AiTaskState.Loading("Sculpting facial expression rig…")
+            try {
+                val e = ai.designExpression(prompt, settings.value.aiModelName)
+                repo.saveCustomExpression(e)
+                onReady(e)
+                _aiState.value = AiTaskState.Success("Created expression \"${e.name}\"")
+            } catch (e: TimeoutCancellationException) {
+                _aiState.value = AiTaskState.Error("Expression generation timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Expression failed", e)
+                _aiState.value = AiTaskState.Error(e.localizedMessage ?: "Expression creation failed.")
+            }
+        }
+    }
+
+    fun runAiScriptAnalysis(raw: String, mode: ScriptProcessMode, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            _aiState.value = AiTaskState.Loading("Analyzing script (${mode.label})…")
+            try {
+                val out = ai.analyzeScript(raw, mode, settings.value.aiModelName)
+                onResult(out)
+                _aiState.value = AiTaskState.Success("Script processed (${mode.label}).")
+            } catch (e: TimeoutCancellationException) {
+                _aiState.value = AiTaskState.Error("Script analysis timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Script analysis failed", e)
+                _aiState.value = AiTaskState.Error(e.localizedMessage ?: "Script analysis failed.")
+            }
+        }
+    }
+
+    // Real MP4 Video Export via MediaCodec + MediaMuxer
+    fun startMp4Export(
+        title: String,
+        scenesToRender: List<SceneModel>,
+        resolution: ExportResolution,
+        aspect: AspectRatioOption,
+        fps: Int,
+        includeSubtitles: Boolean,
+        includeTitleCard: Boolean
+    ) {
+        if (scenesToRender.isEmpty()) return
+        val projId = scenesToRender.first().projectId
+        viewModelScope.launch {
+            _exportState.value = ExportTaskState.Rendering(0f, "Initializing H.264 encoder…")
+            try {
+                val record = Mp4VideoExporter.exportScenesToMp4(
+                    context = getApplication(),
+                    projectId = projId,
+                    title = title,
+                    scenes = scenesToRender,
+                    allCharacters = characters.value,
+                    backgrounds = backgrounds.value,
+                    bgBitmaps = bgBitmaps.value,
+                    customExpressions = customExpressions.value,
+                    customActions = customActions.value,
+                    characterBitmaps = charBitmaps.value,
+                    resolution = resolution,
+                    aspect = aspect,
+                    fps = fps,
+                    includeSubtitles = includeSubtitles,
+                    includeTitleCard = includeTitleCard,
+                    onProgress = { p, msg ->
+                        _exportState.value = ExportTaskState.Rendering(p, msg)
+                    }
+                )
+                repo.saveExport(record)
+                _exportState.value = ExportTaskState.Done(record)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "MP4 export failed", e)
+                _exportState.value = ExportTaskState.Error(e.localizedMessage ?: "Video export failed on this device.")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        playbackJob?.cancel()
+        recordingSampleJob?.cancel()
+        audioEngine.release()
+        super.onCleared()
+    }
+}
