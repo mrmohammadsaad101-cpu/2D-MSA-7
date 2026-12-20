@@ -97,6 +97,7 @@ fun HomeScreen(
     onOpenScene: (SceneModel) -> Unit,
     onAddScene: (String, String) -> Unit,
     onSaveScreenplay: (ProjectModel, String) -> Unit,
+    onAssembleScriptScene: (String, String, String) -> Unit = { _, _, _ -> },
     onAiAnalyzeScript: (String, ScriptProcessMode, (String) -> Unit) -> Unit,
     onExportArchiveJson: (ProjectModel) -> String,
     onNavigate: (StudioDestination) -> Unit,
@@ -421,6 +422,19 @@ fun HomeScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Analyze with AI (${mode.label})")
                     }
+                    OutlinedButton(
+                        enabled = text.isNotBlank(),
+                        onClick = {
+                            onSaveScreenplay(proj, text)
+                            onAssembleScriptScene(proj.id, "Script Scene", text)
+                            scriptProject = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Assemble Into New Scene (Offline)")
+                    }
                 }
             },
             confirmButton = {
@@ -493,7 +507,7 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("1. Cast: Design unlimited original cartoon characters manually, import PNG/JPEG via Photo Picker, or describe them to AI.")
-                    Text("2. Library: Explore 123 asymmetrical facial expressions and 159 procedural skeletal actions — customize and save your own.")
+                    Text("2. Library: Explore $expressionCount asymmetrical facial expressions and $actionCount procedural skeletal actions — customize and save your own.")
                     Text("3. Studio: Combine skeletal motion, FK/IK bone handles, hybrid frame-by-frame drawings with onion skinning, voice lip-sync, camera framing, and VFX.")
                     Text("4. AI Director: Generates structured, fully editable timeline clips referencing your existing characters & library — zero AI video generation.")
                     Text("5. Export: Renders genuine H.264 MP4 videos locally via Android MediaCodec + MediaMuxer.")

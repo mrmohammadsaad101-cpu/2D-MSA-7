@@ -32,19 +32,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -54,7 +55,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -70,7 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -81,32 +80,46 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.msa7.actions.ActionLibrary
+import com.example.msa7.animation.AnimationMath
+import com.example.msa7.animation.ContinuityIssue
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.AiDirectorMode
 import com.example.msa7.core.AiSceneDirective
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
 import com.example.msa7.core.CharacterModel
+import com.example.msa7.core.CharacterTimelineClip
 import com.example.msa7.core.DrawingStroke
 import com.example.msa7.core.DrawingTool
+import com.example.msa7.core.EasingCurve
 import com.example.msa7.core.FacialExpressionPreset
 import com.example.msa7.core.LightingPreset
 import com.example.msa7.core.PropKind
 import com.example.msa7.core.SceneModel
+import com.example.msa7.core.SceneProp
 import com.example.msa7.core.StrokePoint
 import com.example.msa7.core.WeatherFx
+import com.example.msa7.expressions.ExpressionLibrary
+import com.example.msa7.rigging.SkeletalRigEngine
 import com.example.msa7.ui.AiTaskState
 import com.example.msa7.ui.components.AiStatusBanner
+import com.example.msa7.ui.components.ClipInspectorCard
+import com.example.msa7.ui.components.ContinuityQaDialog
 import com.example.msa7.ui.components.LabeledSlider
+import com.example.msa7.ui.components.ProNleTimeline
 import com.example.msa7.ui.components.SceneStageSurface
+import kotlin.math.hypot
 
 private enum class StudioToolTab(val label: String) {
     STAGE("Stage"),
-    RIG("Rig FK/IK"),
+    RIG("Rig IK"),
     DRAW("Cel Draw"),
-    AI("AI Director"),
-    AUDIO("Audio / Lip")
+    AI("AI / Script"),
+    AUDIO("Audio / Dlg")
 }
+
+private enum class IkEffector { HAND_L, HAND_R, FOOT_L, FOOT_R }
 
 private val DRAW_COLORS = listOf(0xFF0E1117, 0xFFFFFFFF, 0xFFFF9F43, 0xFF22D3EE, 0xFFF43F5E, 0xFF10B981, 0xFF8B5CF6, 0xFFFACC15)
 
@@ -120,10 +133,14 @@ fun AnimationStudioScreen(
     customExpressions: List<FacialExpressionPreset>,
     customActions: List<ActionPreset>,
     selectedCharId: String?,
+    selectedClipId: String?,
+    continuityIssues: List<ContinuityIssue>,
     isPlaying: Boolean,
     playheadMs: Long,
     canUndo: Boolean,
     canRedo: Boolean,
+    undoLabel: String?,
+    redoLabel: String?,
     activeCelIndex: Int,
     aiState: AiTaskState,
     pendingDirective: AiSceneDirective?,
@@ -135,10 +152,27 @@ fun AnimationStudioScreen(
     onRedo: () -> Unit,
     onSaveNow: () -> Unit,
     onSelectChar: (String?) -> Unit,
-    onMutateScene: ((SceneModel) -> SceneModel) -> Unit,
+    onSelectClip: (String?) -> Unit,
+    onMutateScene: (pushUndo: Boolean, label: String, (SceneModel) -> SceneModel) -> Unit,
     onAddCharacterToStage: (String) -> Unit,
     onAddProp: (PropKind, String?) -> Unit,
+    onUpdateProp: (String, (SceneProp) -> SceneProp) -> Unit,
+    onDeleteProp: (String) -> Unit,
+    onAttachProp: (String, String?, String?) -> Unit,
     onAddKeyframeClip: (String, String) -> Unit,
+    onUpdateClip: (String, (CharacterTimelineClip) -> CharacterTimelineClip) -> Unit,
+    onShiftClip: (String, Long) -> Unit,
+    onSplitClip: (String) -> Unit,
+    onDuplicateClip: (String) -> Unit,
+    onDeleteClip: (String) -> Unit,
+    onAddCameraKey: (String, Float, Float, Float, Float, EasingCurve) -> Unit,
+    onDeleteCameraKey: (String) -> Unit,
+    onAddDialogue: (String, String, String) -> Unit,
+    onDeleteDialogue: (String) -> Unit,
+    onCapturePoseAsAction: (String) -> Unit,
+    onApplyQaFix: (ContinuityIssue) -> Unit,
+    onFixAllQa: () -> Unit,
+    onAssembleScriptOffline: (String) -> Unit,
     onInteraction: (String, String, String, String) -> Unit,
     onSetActiveCel: (Int) -> Unit,
     onAddCel: (Boolean) -> Unit,
@@ -165,6 +199,7 @@ fun AnimationStudioScreen(
 
     var activeTool by remember { mutableStateOf(StudioToolTab.STAGE) }
     var showRigOverlay by remember { mutableStateOf(false) }
+    var showQaDialog by remember { mutableStateOf(false) }
     var onionSkin by remember { mutableStateOf(true) }
     var activeDrawTool by remember { mutableStateOf(DrawingTool.PEN) }
     var activeDrawColor by remember { mutableStateOf(0xFF0E1117L) }
@@ -173,6 +208,11 @@ fun AnimationStudioScreen(
     var symmetry by remember { mutableStateOf(false) }
     var aiMode by remember { mutableStateOf(AiDirectorMode.ASSISTED) }
     var aiPrompt by remember { mutableStateOf("") }
+    var newDialogueText by remember { mutableStateOf("") }
+    var newPoseName by remember { mutableStateOf("") }
+    var draggedPropId by remember { mutableStateOf<String?>(null) }
+    var draggedCharId by remember { mutableStateOf<String?>(null) }
+    var activeIkEffector by remember { mutableStateOf<IkEffector?>(null) }
     val liveDraftPoints = remember { mutableStateListOf<StrokePoint>() }
 
     val context = LocalContext.current
@@ -185,27 +225,48 @@ fun AnimationStudioScreen(
     val activeBg = backgrounds.firstOrNull { it.id == scene.backgroundId }
     val bgBmp = bgBitmaps[scene.backgroundId]
     val selectedInst = scene.characters.firstOrNull { it.characterId == selectedCharId } ?: scene.characters.firstOrNull()
+    val selectedClip = scene.clips.firstOrNull { it.id == selectedClipId }
+    val allExprList = remember(customExpressions) { customExpressions + ExpressionLibrary.builtIn }
+    val allActList = remember(customActions) { customActions + ActionLibrary.builtIn }
+    val evalCam = remember(scene.camera, scene.cameraKeyframes, playheadMs) {
+        AnimationMath.evaluateCamera(scene.camera, scene.cameraKeyframes, playheadMs)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Studio Transport Strip
+        // Top Studio Transport Strip with Descriptive Undo/Redo + QA Continuity Badge
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = scene.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f).padding(start = 6.dp),
-                    maxLines = 1
-                )
+                Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(scene.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    if (undoLabel != null) {
+                        Text("Last: $undoLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Live QA Continuity Diagnostic Badge
+                    FilterChip(
+                        selected = false,
+                        onClick = { showQaDialog = true },
+                        label = { Text(if (continuityIssues.isEmpty()) "QA OK" else "QA ${continuityIssues.size}") },
+                        leadingIcon = {
+                            Icon(
+                                if (continuityIssues.isEmpty()) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                contentDescription = "Scene QA Checker",
+                                tint = if (continuityIssues.isEmpty()) Color(0xFF34D399) else Color(0xFFF59E0B),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("qa_checker_button")
+                    )
                     IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("undo_button")) {
-                        Icon(Icons.Rounded.Undo, contentDescription = "Undo")
+                        Icon(Icons.Rounded.Undo, contentDescription = undoLabel?.let { "Undo $it" } ?: "Undo")
                     }
                     IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("redo_button")) {
-                        Icon(Icons.Rounded.Redo, contentDescription = "Redo")
+                        Icon(Icons.Rounded.Redo, contentDescription = redoLabel?.let { "Redo $it" } ?: "Redo")
                     }
                     IconButton(onClick = onSaveNow, modifier = Modifier.testTag("save_scene_button")) {
                         Icon(Icons.Rounded.Save, contentDescription = "Save Scene", tint = MaterialTheme.colorScheme.primary)
@@ -214,38 +275,152 @@ fun AnimationStudioScreen(
             }
         }
 
-        // Dedicated 2D Animation Stage Surface (Real native Canvas Renderer + Drag/Draw gestures)
+        // Dedicated 2D Animation Stage Surface with Hit-Tested Char/Prop Drag + Live 2-Bone IK Handle Dragging!
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .background(Color(0xFF0A0D14))
-                .pointerInput(activeTool, selectedInst?.characterId, activeDrawTool, activeDrawColor, brushSize, activeLayerIdx, symmetry) {
+                .pointerInput(scene, activeTool, selectedInst?.characterId, activeDrawTool, activeDrawColor, brushSize, activeLayerIdx, symmetry) {
                     detectDragGestures(
                         onDragStart = { offset ->
-                            if (activeTool == StudioToolTab.DRAW) {
-                                liveDraftPoints.clear()
-                                liveDraftPoints.add(StrokePoint(offset.x / size.width, offset.y / size.height))
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val nx = offset.x / w
+                            val ny = offset.y / h
+
+                            when (activeTool) {
+                                StudioToolTab.DRAW -> {
+                                    liveDraftPoints.clear()
+                                    liveDraftPoints.add(StrokePoint(nx, ny))
+                                }
+                                StudioToolTab.STAGE -> {
+                                    // Hit-test unattached props first, then all characters
+                                    val hitProp = scene.props
+                                        .filter { it.attachedCharacterId == null }
+                                        .minByOrNull { hypot(it.x - nx, it.y - ny) }
+                                        ?.takeIf { hypot(it.x - nx, it.y - ny) < 0.085f }
+                                    if (hitProp != null) {
+                                        draggedPropId = hitProp.id
+                                        draggedCharId = null
+                                        onMutateScene(true, "Drag Prop") { it }
+                                    } else {
+                                        val hitChar = scene.characters
+                                            .minByOrNull { hypot(it.x - nx, (it.y - 0.22f) - ny) }
+                                            ?.takeIf { hypot(it.x - nx, (it.y - 0.22f) - ny) < 0.16f }
+                                        draggedPropId = null
+                                        draggedCharId = hitChar?.characterId ?: selectedInst?.characterId
+                                        if (hitChar != null) onSelectChar(hitChar.characterId)
+                                        onMutateScene(true, "Move Character") { it }
+                                    }
+                                }
+                                StudioToolTab.RIG -> {
+                                    val inst = selectedInst ?: return@detectDragGestures
+                                    val charModel = allCharacters.firstOrNull { it.id == inst.characterId } ?: return@detectDragGestures
+                                    val pose = inst.manualPoseOverride ?: BonePose()
+                                    val scale = (minOf(w, h) / 400f).coerceAtLeast(0.45f) * inst.scale
+                                    val joints = SkeletalRigEngine.solveForwardKinematics(
+                                        anchorX = inst.x * w,
+                                        anchorY = inst.y * h,
+                                        scale = scale,
+                                        facingRight = inst.facingRight,
+                                        bodyType = charModel.bodyType,
+                                        pose = pose
+                                    )
+                                    val candidates = listOf(
+                                        IkEffector.HAND_L to joints.handL,
+                                        IkEffector.HAND_R to joints.handR,
+                                        IkEffector.FOOT_L to joints.footL,
+                                        IkEffector.FOOT_R to joints.footR
+                                    )
+                                    activeIkEffector = candidates
+                                        .minByOrNull { (_, pt) -> hypot(pt.x - offset.x, pt.y - offset.y) }
+                                        ?.takeIf { (_, pt) -> hypot(pt.x - offset.x, pt.y - offset.y) < 42f }
+                                        ?.first
+                                    if (activeIkEffector != null) {
+                                        onMutateScene(true, "IK Pose") { it }
+                                    }
+                                }
+                                else -> {}
                             }
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            if (activeTool == StudioToolTab.DRAW) {
-                                liveDraftPoints.add(StrokePoint(change.position.x / size.width, change.position.y / size.height))
-                            } else if (activeTool == StudioToolTab.STAGE && selectedInst != null) {
-                                val dx = dragAmount.x / size.width
-                                onMutateScene { s ->
-                                    s.copy(
-                                        characters = s.characters.map { ch ->
-                                            if (ch.characterId == selectedInst.characterId) {
-                                                ch.copy(x = (ch.x + dx).coerceIn(0.08f, 0.92f))
-                                            } else ch
-                                        }
-                                    )
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            when (activeTool) {
+                                StudioToolTab.DRAW -> {
+                                    liveDraftPoints.add(StrokePoint(change.position.x / w, change.position.y / h))
                                 }
+                                StudioToolTab.STAGE -> {
+                                    val dx = dragAmount.x / w
+                                    val dy = dragAmount.y / h
+                                    val pId = draggedPropId
+                                    val cId = draggedCharId ?: selectedInst?.characterId
+                                    if (pId != null) {
+                                        onMutateScene(false, "Drag Prop") { s ->
+                                            s.copy(props = s.props.map { p ->
+                                                if (p.id == pId) p.copy(x = (p.x + dx).coerceIn(0.05f, 0.95f), y = (p.y + dy).coerceIn(0.1f, 0.96f)) else p
+                                            })
+                                        }
+                                    } else if (cId != null) {
+                                        onMutateScene(false, "Move Character") { s ->
+                                            s.copy(characters = s.characters.map { ch ->
+                                                if (ch.characterId == cId) {
+                                                    ch.copy(
+                                                        x = (ch.x + dx).coerceIn(0.08f, 0.92f),
+                                                        y = (ch.y + dy).coerceIn(0.45f, 0.95f),
+                                                        facingRight = if (kotlin.math.abs(dx) > 0.002f) dx > 0f else ch.facingRight
+                                                    )
+                                                } else ch
+                                            })
+                                        }
+                                    }
+                                }
+                                StudioToolTab.RIG -> {
+                                    val eff = activeIkEffector ?: return@detectDragGestures
+                                    val inst = selectedInst ?: return@detectDragGestures
+                                    val charModel = allCharacters.firstOrNull { it.id == inst.characterId } ?: return@detectDragGestures
+                                    val pose = inst.manualPoseOverride ?: BonePose()
+                                    val scale = (minOf(w, h) / 400f).coerceAtLeast(0.45f) * inst.scale
+                                    val dir = if (inst.facingRight) 1f else -1f
+                                    val joints = SkeletalRigEngine.solveForwardKinematics(
+                                        inst.x * w, inst.y * h, scale, inst.facingRight, charModel.bodyType, pose
+                                    )
+                                    val sLimb = scale * charModel.bodyType.limbLength
+                                    val tx = change.position.x
+                                    val ty = change.position.y
+                                    val nextPose = when (eff) {
+                                        IkEffector.HAND_L -> {
+                                            val (ua, fa) = SkeletalRigEngine.solveTwoBoneIk(joints.shoulderL.x, joints.shoulderL.y, tx, ty, 36f * sLimb, 34f * sLimb, bendPositive = inst.facingRight)
+                                            pose.copy(upperArmL = (ua - (pose.hipAngle + pose.spineAngle) * dir) * dir, forearmL = fa * dir)
+                                        }
+                                        IkEffector.HAND_R -> {
+                                            val (ua, fa) = SkeletalRigEngine.solveTwoBoneIk(joints.shoulderR.x, joints.shoulderR.y, tx, ty, 36f * sLimb, 34f * sLimb, bendPositive = !inst.facingRight)
+                                            pose.copy(upperArmR = (ua - (pose.hipAngle + pose.spineAngle) * dir) * dir, forearmR = fa * dir)
+                                        }
+                                        IkEffector.FOOT_L -> {
+                                            val (th, cf) = SkeletalRigEngine.solveTwoBoneIk(joints.hipL.x, joints.hipL.y, tx, ty, 40f * sLimb, 38f * sLimb, bendPositive = !inst.facingRight)
+                                            pose.copy(thighL = (th - pose.hipAngle * dir) * dir, calfL = cf * dir)
+                                        }
+                                        IkEffector.FOOT_R -> {
+                                            val (th, cf) = SkeletalRigEngine.solveTwoBoneIk(joints.hipR.x, joints.hipR.y, tx, ty, 40f * sLimb, 38f * sLimb, bendPositive = !inst.facingRight)
+                                            pose.copy(thighR = (th - pose.hipAngle * dir) * dir, calfR = cf * dir)
+                                        }
+                                    }
+                                    onMutateScene(false, "IK Pose") { s ->
+                                        s.copy(characters = s.characters.map {
+                                            if (it.characterId == inst.characterId) it.copy(manualPoseOverride = nextPose) else it
+                                        })
+                                    }
+                                }
+                                else -> {}
                             }
                         },
                         onDragEnd = {
+                            draggedPropId = null
+                            draggedCharId = null
+                            activeIkEffector = null
                             if (activeTool == StudioToolTab.DRAW && liveDraftPoints.size > 1) {
                                 val stroke = DrawingStroke(
                                     tool = activeDrawTool,
@@ -303,83 +478,50 @@ fun AnimationStudioScreen(
                 }
             }
 
-            // Camera / Frame Timecode HUD Overlay
+            // Live Evaluated Camera & Frame Timecode HUD Overlay
             Surface(
                 color = Color(0xB80E1117),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
             ) {
                 val frameNum = ((playheadMs * scene.fps) / 1000L).toInt()
+                val shakeTag = if (evalCam.shakeIntensity > 0.05f) " • SHAKE" else ""
                 Text(
-                    text = "${scene.camera.shotLabel} • F$frameNum • ${"%.1f".format(playheadMs / 1000f)}s / ${"%.1f".format(scene.durationMs / 1000f)}s",
+                    text = "${evalCam.shotLabel} • F$frameNum • ${"%.1f".format(playheadMs / 1000f)}s/${"%.1f".format(scene.durationMs / 1000f)}s$shakeTag",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
-        }
-
-        // Collapsible Multi-Track Timeline Bar
-        Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            if (activeTool == StudioToolTab.RIG) {
+                Surface(
+                    color = Color(0xCC0E1117),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {
-                    IconButton(onClick = onTogglePlay, modifier = Modifier.testTag("play_pause_button")) {
-                        Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play or Pause",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = { onSeek(0L) }) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop")
-                    }
-                    Slider(
-                        value = playheadMs.toFloat(),
-                        onValueChange = { onSeek(it.toLong()) },
-                        valueRange = 0f..scene.durationMs.coerceAtLeast(1000L).toFloat(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "${scene.fps}p",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                }
-                // Keyframe Clip Track Strip
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(scene.clips, key = { it.id }) { clip ->
-                        val chName = allCharacters.firstOrNull { it.id == clip.characterId }?.name ?: "Char"
-                        val isCurrent = playheadMs in clip.startMs..clip.endMs
-                        Surface(
-                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .border(
-                                    1.dp,
-                                    if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .clickable { onSeek(clip.startMs) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "$chName • ${clip.actionId.removePrefix("act_")} (${clip.startMs / 1000}–${clip.endMs / 1000}s)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    Text("Drag cyan hand/foot rings for live IK", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE), modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
         }
 
+        // Pro Multi-Track Zoomable NLE Timeline
+        ProNleTimeline(
+            scene = scene,
+            allCharacters = allCharacters,
+            playheadMs = playheadMs,
+            isPlaying = isPlaying,
+            selectedClipId = selectedClipId,
+            onTogglePlay = onTogglePlay,
+            onSeek = onSeek,
+            onSelectClip = onSelectClip,
+            onAddCameraKey = {
+                onAddCameraKey(scene.camera.shotLabel, scene.camera.zoom, scene.camera.panX, scene.camera.panY, scene.camera.shakeIntensity, EasingCurve.EASE_IN_OUT)
+            }
+        )
+
         // Tool Mode Switcher Chips
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(StudioToolTab.entries) { tab ->
@@ -398,10 +540,30 @@ fun AnimationStudioScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Live NLE Clip Inspector when any timeline clip is selected!
+            selectedClip?.let { clip ->
+                item(key = "inspector_${clip.id}") {
+                    val chName = allCharacters.firstOrNull { it.id == clip.characterId }?.name ?: "Character"
+                    ClipInspectorCard(
+                        clip = clip,
+                        sceneDurationMs = scene.durationMs,
+                        characterName = chName,
+                        actions = allActList,
+                        expressions = allExprList,
+                        onUpdate = { fn -> onUpdateClip(clip.id, fn) },
+                        onShift = { delta -> onShiftClip(clip.id, delta) },
+                        onSplit = { onSplitClip(clip.id) },
+                        onDuplicate = { onDuplicateClip(clip.id) },
+                        onDelete = { onDeleteClip(clip.id) },
+                        onClose = { onSelectClip(null) }
+                    )
+                }
+            }
+
             when (activeTool) {
                 StudioToolTab.STAGE -> {
                     item {
-                        Text("Active Cast (Drag on canvas to position)", style = MaterialTheme.typography.labelMedium)
+                        Text("Active Cast (Tap or drag ANY character/prop on stage)", style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.height(4.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(scene.characters, key = { it.characterId }) { inst ->
@@ -413,53 +575,72 @@ fun AnimationStudioScreen(
                                 )
                             }
                             items(allCharacters.filter { ch -> scene.characters.none { it.characterId == ch.id } }) { avail ->
-                                OutlinedButton(onClick = { onAddCharacterToStage(avail.id) }) {
-                                    Text("+ ${avail.name}")
-                                }
+                                OutlinedButton(onClick = { onAddCharacterToStage(avail.id) }) { Text("+ ${avail.name}") }
                             }
                         }
                     }
                     item {
                         Text("Quick Interactions (2-Character Engine)", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item {
-                                FilterChip(false, { onInteraction("Handshake", "act_int_handshake", "act_int_handshake", "exp_friendly") }, { Text("Handshake") })
-                            }
-                            item {
-                                FilterChip(false, { onInteraction("High Five", "act_int_highfive", "act_int_highfive", "exp_excited") }, { Text("High Five") })
-                            }
-                            item {
-                                FilterChip(false, { onInteraction("Hug", "act_int_hug", "act_int_hug", "exp_gratitude") }, { Text("Hug") })
-                            }
-                            item {
-                                FilterChip(false, { onInteraction("Argue", "act_emo_shout", "act_int_point_char", "exp_angry") }, { Text("Argue") })
-                            }
+                            item { FilterChip(false, { onInteraction("Handshake", "act_int_handshake", "act_int_handshake", "exp_friendly") }, { Text("Handshake") }) }
+                            item { FilterChip(false, { onInteraction("High Five", "act_int_highfive", "act_int_highfive", "exp_excited") }, { Text("High Five") }) }
+                            item { FilterChip(false, { onInteraction("Hug", "act_int_hug", "act_int_hug", "exp_gratitude") }, { Text("Hug") }) }
+                            item { FilterChip(false, { onInteraction("Argue", "act_emo_shout", "act_int_point_char", "exp_angry") }, { Text("Argue") }) }
                         }
                     }
                     item {
-                        Text("Camera Shots & Framing", style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Camera Rig & Keyframes (${scene.cameraKeyframes.size})", style = MaterialTheme.typography.labelMedium)
+                            OutlinedButton(
+                                onClick = {
+                                    onAddCameraKey(scene.camera.shotLabel, scene.camera.zoom, scene.camera.panX, scene.camera.panY, scene.camera.shakeIntensity, EasingCurve.EASE_IN_OUT)
+                                },
+                                modifier = Modifier.testTag("add_camera_key_button")
+                            ) {
+                                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("+ Keyframe")
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
                                 Triple("Wide Shot", 1.0f, 0f),
-                                Triple("Medium Shot", 1.3f, 0f),
+                                Triple("Medium Shot", 1.32f, 0f),
                                 Triple("Close-Up", 1.75f, -0.05f),
-                                Triple("Dramatic Zoom", 2.0f, 0.04f)
+                                Triple("Dramatic Zoom", 2.05f, 0.04f)
                             ).forEach { (shot, zoom, pan) ->
                                 item {
                                     FilterChip(
                                         selected = scene.camera.shotLabel == shot,
-                                        onClick = { onMutateScene { s -> s.copy(camera = s.camera.copy(shotLabel = shot, zoom = zoom, panX = pan)) } },
+                                        onClick = { onMutateScene(true, "Camera Shot") { s -> s.copy(camera = s.camera.copy(shotLabel = shot, zoom = zoom, panX = pan)) } },
                                         label = { Text(shot) }
                                     )
                                 }
                             }
                         }
-                        LabeledSlider("Camera Zoom", scene.camera.zoom, 0.75f..2.2f, { z ->
-                            onMutateScene { s -> s.copy(camera = s.camera.copy(zoom = z)) }
+                        if (scene.cameraKeyframes.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(scene.cameraKeyframes, key = { it.id }) { kf ->
+                                    FilterChip(
+                                        selected = kotlin.math.abs(playheadMs - kf.timeMs) < 180L,
+                                        onClick = { onSeek(kf.timeMs) },
+                                        label = { Text("${"%.1f".format(kf.timeMs / 1000f)}s ${kf.state.shotLabel}") },
+                                        trailingIcon = {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Camera Keyframe", modifier = Modifier.size(16.dp).clickable { onDeleteCameraKey(kf.id) })
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        LabeledSlider("Camera Zoom", scene.camera.zoom, 0.75f..2.3f, { z ->
+                            onMutateScene(false, "Zoom") { s -> s.copy(camera = s.camera.copy(zoom = z)) }
                         })
                         LabeledSlider("Camera Pan X", scene.camera.panX, -0.4f..0.4f, { px ->
-                            onMutateScene { s -> s.copy(camera = s.camera.copy(panX = px)) }
+                            onMutateScene(false, "Pan") { s -> s.copy(camera = s.camera.copy(panX = px)) }
                         })
+                        LabeledSlider("Camera Shake", scene.camera.shakeIntensity, 0f..1.0f, { sh ->
+                            onMutateScene(false, "Shake") { s -> s.copy(camera = s.camera.copy(shakeIntensity = sh)) }
+                        }, "${(scene.camera.shakeIntensity * 100).toInt()}%")
                     }
                     item {
                         Text("Lighting Atmosphere", style = MaterialTheme.typography.labelMedium)
@@ -467,7 +648,7 @@ fun AnimationStudioScreen(
                             items(LightingPreset.entries) { lp ->
                                 FilterChip(
                                     selected = scene.lighting == lp,
-                                    onClick = { onMutateScene { s -> s.copy(lighting = lp) } },
+                                    onClick = { onMutateScene(true, "Lighting") { s -> s.copy(lighting = lp) } },
                                     label = { Text(lp.label) }
                                 )
                             }
@@ -478,18 +659,44 @@ fun AnimationStudioScreen(
                             items(WeatherFx.entries) { fx ->
                                 FilterChip(
                                     selected = scene.weatherFx == fx,
-                                    onClick = { onMutateScene { s -> s.copy(weatherFx = fx) } },
+                                    onClick = { onMutateScene(true, "Weather FX") { s -> s.copy(weatherFx = fx) } },
                                     label = { Text(fx.label) }
                                 )
                             }
                         }
                     }
                     item {
-                        Text("Attach Hand Prop", style = MaterialTheme.typography.labelMedium)
+                        Text("Props Manager (${scene.props.size})", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(PropKind.PHONE, PropKind.COFFEE_CUP, PropKind.BAG, PropKind.BOOK, PropKind.GUITAR)) { pk ->
-                                OutlinedButton(onClick = { onAddProp(pk, selectedInst?.characterId) }) {
-                                    Text("+ ${pk.label}")
+                            items(listOf(PropKind.PHONE, PropKind.COFFEE_CUP, PropKind.BAG, PropKind.BOOK, PropKind.GUITAR, PropKind.LAPTOP, PropKind.CHAIR)) { pk ->
+                                OutlinedButton(onClick = { onAddProp(pk, selectedInst?.characterId) }) { Text("+ ${pk.label}") }
+                            }
+                        }
+                        scene.props.forEach { p ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${p.label} ${if (p.attachedCharacterId != null) "(Hand ${p.attachedHand ?: "R"})" else "(Stage)"}", style = MaterialTheme.typography.titleSmall)
+                                        Row {
+                                            FilterChip(
+                                                selected = p.attachedCharacterId == null,
+                                                onClick = {
+                                                    if (p.attachedCharacterId != null) onAttachProp(p.id, null, null)
+                                                    else onAttachProp(p.id, selectedInst?.characterId, "R")
+                                                },
+                                                label = { Text(if (p.attachedCharacterId != null) "Detach" else "Attach") }
+                                            )
+                                            IconButton(onClick = { onDeleteProp(p.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Prop", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                    LabeledSlider("Scale", p.scale, 0.4f..2.2f, { sc -> onUpdateProp(p.id) { it.copy(scale = sc) } })
+                                    LabeledSlider("Rotate", p.rotation, -180f..180f, { rot -> onUpdateProp(p.id) { it.copy(rotation = rot) } }, "${p.rotation.toInt()}°")
                                 }
                             }
                         }
@@ -500,16 +707,36 @@ fun AnimationStudioScreen(
                     item {
                         val pose = selectedInst?.manualPoseOverride ?: BonePose()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Skeletal FK/IK Rig Control", style = MaterialTheme.typography.titleMedium)
+                            Text("Skeletal FK / Live 2-Bone IK", style = MaterialTheme.typography.titleMedium)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Bones", style = MaterialTheme.typography.labelSmall)
                                 Switch(checked = showRigOverlay, onCheckedChange = { showRigOverlay = it })
                             }
                         }
+                        Text("Tip: Drag the glowing cyan hand/foot circles directly on the stage to solve 2-bone IK live.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newPoseName,
+                                onValueChange = { newPoseName = it },
+                                placeholder = { Text("Pose name…") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                enabled = selectedInst?.manualPoseOverride != null,
+                                onClick = {
+                                    onCapturePoseAsAction(newPoseName)
+                                    newPoseName = ""
+                                },
+                                modifier = Modifier.testTag("save_pose_action_button")
+                            ) { Text("Save Action") }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = {
                                 val cid = selectedInst?.characterId ?: return@OutlinedButton
-                                onMutateScene { s ->
+                                onMutateScene(true, "Reset Pose") { s ->
                                     s.copy(characters = s.characters.map { if (it.characterId == cid) it.copy(manualPoseOverride = null) else it })
                                 }
                             },
@@ -518,7 +745,7 @@ fun AnimationStudioScreen(
 
                         fun updatePose(block: (BonePose) -> BonePose) {
                             val cid = selectedInst?.characterId ?: return
-                            onMutateScene { s ->
+                            onMutateScene(false, "Bone Pose") { s ->
                                 s.copy(characters = s.characters.map {
                                     if (it.characterId == cid) it.copy(manualPoseOverride = block(it.manualPoseOverride ?: BonePose())) else it
                                 })
@@ -611,20 +838,31 @@ fun AnimationStudioScreen(
                         OutlinedTextField(
                             value = aiPrompt,
                             onValueChange = { aiPrompt = it },
-                            label = { Text("Direct the scene in natural language") },
-                            placeholder = { Text("e.g., Ahmed walks in angrily, looks at Layla, waves excitedly, and says hello") },
+                            label = { Text("Script or scene direction (EN / AR)") },
+                            placeholder = { Text("e.g., Ahmed (happy): Good morning! / Layla: Let's animate today!") },
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth().testTag("ai_director_input")
                         )
                         Spacer(Modifier.height(8.dp))
-                        Button(
-                            enabled = aiPrompt.isNotBlank(),
-                            onClick = { onRunAiDirector(aiPrompt, aiMode == AiDirectorMode.AUTOMATIC) },
-                            modifier = Modifier.fillMaxWidth().testTag("ai_director_run_button")
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Direct Editable Scene")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                enabled = aiPrompt.isNotBlank(),
+                                onClick = { onRunAiDirector(aiPrompt, aiMode == AiDirectorMode.AUTOMATIC) },
+                                modifier = Modifier.weight(1f).testTag("ai_director_run_button")
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("AI Director")
+                            }
+                            OutlinedButton(
+                                enabled = aiPrompt.isNotBlank(),
+                                onClick = { onAssembleScriptOffline(aiPrompt) },
+                                modifier = Modifier.weight(1f).testTag("offline_script_assemble_button")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Assemble Offline")
+                            }
                         }
                         pendingDirective?.let { d ->
                             Spacer(Modifier.height(10.dp))
@@ -649,13 +887,49 @@ fun AnimationStudioScreen(
 
                 StudioToolTab.AUDIO -> {
                     item {
-                        Text("Voice Acting & Automatic Lip-Sync", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Record dialogue directly to generate amplitude waveforms mapped to character mouth visemes.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(8.dp))
+                        // Dialogue CRUD with auto EN/AR phoneme-to-viseme lip-sync
+                        Text("Bilingual Dialogue & Lip-Sync (EN / AR)", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newDialogueText,
+                                onValueChange = { newDialogueText = it },
+                                placeholder = { Text("Type line for ${allCharacters.firstOrNull { it.id == selectedInst?.characterId }?.name ?: "lead"}…") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("dialogue_input")
+                            )
+                            Button(
+                                enabled = newDialogueText.isNotBlank() && selectedInst != null,
+                                onClick = {
+                                    onAddDialogue(selectedInst!!.characterId, newDialogueText, "neutral")
+                                    newDialogueText = ""
+                                },
+                                modifier = Modifier.testTag("add_dialogue_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Add Dialogue")
+                            }
+                        }
+                        scene.dialogue.forEach { dl ->
+                            val spk = allCharacters.firstOrNull { it.id == dl.characterId }?.name ?: "Speaker"
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { onSeek(dl.startMs) }
+                            ) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("$spk • ${"%.1f".format(dl.startMs / 1000f)}s (${"%.1f".format(dl.durationMs / 1000f)}s)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
+                                        Text(dl.text, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    IconButton(onClick = { onDeleteDialogue(dl.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Dialogue", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("Voice Acting Recorder", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
                         if (isRecordingAudio) {
                             LinearProgressIndicator(progress = { recordingLevel.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)))
                             Spacer(Modifier.height(8.dp))
@@ -681,27 +955,22 @@ fun AnimationStudioScreen(
                                 Text("Record Voice Take")
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        if (scene.audioClips.isEmpty()) {
-                            Text("No audio clips recorded yet. Silent cartoons export cleanly too!", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            scene.audioClips.forEach { clip ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                ) {
-                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                            Spacer(Modifier.width(8.dp))
-                                            Column {
-                                                Text(clip.label, style = MaterialTheme.typography.titleMedium)
-                                                Text("${clip.durationMs}ms • ${clip.waveform.size} waveform samples", style = MaterialTheme.typography.labelSmall)
-                                            }
+                        scene.audioClips.forEach { clip ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(clip.label, style = MaterialTheme.typography.titleMedium)
+                                            Text("${clip.durationMs}ms • ${clip.waveform.size} waveform samples", style = MaterialTheme.typography.labelSmall)
                                         }
-                                        OutlinedButton(onClick = { onPlayAudioClip(clip.filePath) }) { Text("Play") }
                                     }
+                                    OutlinedButton(onClick = { onPlayAudioClip(clip.filePath) }) { Text("Play") }
                                 }
                             }
                         }
@@ -709,5 +978,14 @@ fun AnimationStudioScreen(
                 }
             }
         }
+    }
+
+    if (showQaDialog) {
+        ContinuityQaDialog(
+            issues = continuityIssues,
+            onApplyFix = onApplyQaFix,
+            onFixAll = onFixAllQa,
+            onDismiss = { showQaDialog = false }
+        )
     }
 }

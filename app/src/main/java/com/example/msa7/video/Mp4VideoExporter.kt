@@ -14,6 +14,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.example.msa7.animation.AnimationRenderer
+import com.example.msa7.animation.ContinuityChecker
+import com.example.msa7.animation.ContinuityIssue
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.AspectRatioOption
 import com.example.msa7.core.BackgroundAsset
@@ -35,6 +37,32 @@ private const val TAG = "Mp4VideoExporter"
  */
 object Mp4VideoExporter {
 
+    data class ExportPreflight(
+        val width: Int,
+        val height: Int,
+        val totalDurationMs: Long,
+        val totalFrames: Int,
+        val estimatedSizeKb: Long,
+        val issues: List<Pair<String, ContinuityIssue>>
+    )
+
+    fun validateExport(
+        scenes: List<SceneModel>,
+        resolution: ExportResolution,
+        aspect: AspectRatioOption,
+        fps: Int
+    ): ExportPreflight {
+        val (w, h) = computeDimensions(resolution, aspect)
+        val dur = scenes.sumOf { it.durationMs.coerceAtLeast(1000L) }
+        val frames = ((dur * fps.coerceAtLeast(12)) / 1000L).toInt().coerceAtLeast(0)
+        val bitrateBps = w * h * 4L
+        val estKb = ((bitrateBps * (dur / 1000.0)) / 8.0 / 1024.0).toLong().coerceAtLeast(1L)
+        val allIssues = scenes.flatMap { s ->
+            ContinuityChecker.analyze(s).map { s.title to it }
+        }
+        return ExportPreflight(w, h, dur, frames, estKb, allIssues)
+    }
+
     suspend fun exportScenesToMp4(
         context: Context,
         projectId: String,
@@ -51,6 +79,7 @@ object Mp4VideoExporter {
         fps: Int,
         includeSubtitles: Boolean,
         includeTitleCard: Boolean,
+        includeOutroCard: Boolean = false,
         onProgress: (Float, String) -> Unit
     ): ExportRecord = withContext(Dispatchers.Default) {
         val (width, height) = computeDimensions(resolution, aspect)
@@ -80,6 +109,9 @@ object Mp4VideoExporter {
         var frameGlobalIndex = 0L
         val totalFrames = ((totalDurationMs * fps) / 1000L).toInt().coerceAtLeast(1)
 
+        var encodedFrameCount = 0L
+        var lastPtsUs = -1L
+
         try {
             fun drainEncoder(endOfStream: Boolean) {
                 if (endOfStream) codec.signalEndOfInputStream()
@@ -99,6 +131,10 @@ object Mp4VideoExporter {
                                 bufferInfo.size = 0
                             }
                             if (bufferInfo.size != 0 && muxerStarted) {
+                                val nextPts = maxOf(lastPtsUs + 1L, encodedFrameCount * frameDurationUs)
+                                bufferInfo.presentationTimeUs = nextPts
+                                lastPtsUs = nextPts
+                                encodedFrameCount++
                                 data.position(bufferInfo.offset)
                                 data.limit(bufferInfo.offset + bufferInfo.size)
                                 muxer.writeSampleData(trackIndex, data, bufferInfo)
@@ -118,6 +154,13 @@ object Mp4VideoExporter {
                 for (f in 0 until sceneFrames) {
                     drainEncoder(false)
                     val timeMs = (f * 1000L) / fps
+                    val transWindowMs = 450L
+                    val inProg = if (sceneIdx > 0 && timeMs < transWindowMs) {
+                        (timeMs.toFloat() / transWindowMs).coerceIn(0f, 1f)
+                    } else null
+                    val outProg = if (sceneIdx < scenes.lastIndex && timeMs > scene.durationMs - transWindowMs) {
+                        ((timeMs - (scene.durationMs - transWindowMs)).toFloat() / transWindowMs).coerceIn(0f, 1f)
+                    } else null
                     val canvas: Canvas = inputSurface.lockHardwareCanvas()
                     try {
                         AnimationRenderer.renderScene(
@@ -136,7 +179,10 @@ object Mp4VideoExporter {
                             selectedCharacterId = null,
                             showOnionSkin = false,
                             showSubtitle = includeSubtitles,
-                            renderTitleCard = if (includeTitleCard && sceneIdx == 0) title else null
+                            renderTitleCard = if (includeTitleCard && sceneIdx == 0) title else null,
+                            renderOutroCard = if (includeOutroCard && sceneIdx == scenes.lastIndex) "The End" else null,
+                            sceneTransitionInProgress = inProg,
+                            sceneTransitionOutProgress = outProg
                         )
                     } finally {
                         inputSurface.unlockCanvasAndPost(canvas)

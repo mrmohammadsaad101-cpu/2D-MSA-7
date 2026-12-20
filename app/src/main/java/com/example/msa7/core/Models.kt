@@ -51,6 +51,26 @@ enum class FacialHairStyle(val label: String) {
     STUBBLE("Stubble")
 }
 
+enum class EasingCurve(val label: String) {
+    LINEAR("Linear"),
+    EASE_IN_OUT("Ease In-Out"),
+    EASE_IN("Ease In"),
+    EASE_OUT("Ease Out"),
+    OVERSHOOT("Overshoot"),
+    ANTICIPATION("Anticipation"),
+    BOUNCE("Bounce"),
+    ELASTIC("Elastic"),
+    STEPPED("Stepped (2s)")
+}
+
+enum class SceneTransition(val label: String) {
+    CUT("Hard Cut"),
+    FADE_BLACK("Fade to Black"),
+    CROSS_DISSOLVE("Cross Dissolve"),
+    SLIDE_LEFT("Slide Wipe"),
+    ZOOM_IN("Zoom Punch")
+}
+
 enum class VisemeShape(val label: String, val openness: Float, val width: Float, val smile: Float) {
     CLOSED("M / B / P (Closed)", 0.0f, 0.7f, 0.0f),
     SLIGHTLY_OPEN("Neutral Open", 0.25f, 0.75f, 0.05f),
@@ -82,20 +102,20 @@ enum class ExpressionCategory(val label: String) {
 }
 
 data class ExpressionParams(
-    val leftBrowHeight: Float = 0f,     // -1f low to +1f high
+    val leftBrowHeight: Float = 0f,
     val rightBrowHeight: Float = 0f,
-    val leftBrowAngle: Float = 0f,      // -1f sad tilt to +1f angry tilt
+    val leftBrowAngle: Float = 0f,
     val rightBrowAngle: Float = 0f,
-    val leftEyeOpen: Float = 1f,        // 0f closed to 1.4f wide
+    val leftEyeOpen: Float = 1f,
     val rightEyeOpen: Float = 1f,
-    val pupilX: Float = 0f,             // -1f left to +1f right
-    val pupilY: Float = 0f,             // -1f up to +1f down
-    val pupilSize: Float = 1f,          // 0.4f tiny to 1.5f huge
+    val pupilX: Float = 0f,
+    val pupilY: Float = 0f,
+    val pupilSize: Float = 1f,
     val mouthShape: VisemeShape = VisemeShape.CLOSED,
-    val mouthCurve: Float = 0f,         // -1f frown to +1f smile
-    val mouthOpen: Float = 0f,          // 0f to 1f
-    val jawDrop: Float = 0f,            // 0f to 1f
-    val cheekBlush: Float = 0f,         // 0f to 1f
+    val mouthCurve: Float = 0f,
+    val mouthOpen: Float = 0f,
+    val jawDrop: Float = 0f,
+    val cheekBlush: Float = 0f,
     val showTears: Boolean = false,
     val heavyTears: Boolean = false,
     val showSweatDrop: Boolean = false,
@@ -184,7 +204,7 @@ data class ActionPreset(
     val looping: Boolean = true,
     val basePose: BonePose = BonePose(),
     val targetPose: BonePose = BonePose(),
-    val suggestedExpressionId: String = "exp_happy_neutral",
+    val suggestedExpressionId: String = "exp_happy",
     val travelSpeedX: Float = 0f,
     val tags: List<String> = emptyList(),
     val isCustom: Boolean = false,
@@ -238,13 +258,13 @@ data class SceneProp(
     val id: String = UUID.randomUUID().toString(),
     val kind: PropKind,
     val label: String = kind.label,
-    val x: Float = 0.5f,          // normalized 0..1 on stage
+    val x: Float = 0.5f,
     val y: Float = 0.72f,
     val scale: Float = 1.0f,
     val rotation: Float = 0f,
     val colorHex: Long = 0xFF64748B,
     val attachedCharacterId: String? = null,
-    val attachedHand: String? = null // "R" or "L"
+    val attachedHand: String? = null
 )
 
 enum class LightingPreset(val label: String, val tintArgb: Long, val darkness: Float) {
@@ -268,10 +288,18 @@ enum class WeatherFx(val label: String) {
 
 data class CameraState(
     val zoom: Float = 1.0f,
-    val panX: Float = 0f,   // -0.5..0.5
+    val panX: Float = 0f,
     val panY: Float = 0f,
     val rotation: Float = 0f,
-    val shotLabel: String = "Wide Shot"
+    val shotLabel: String = "Wide Shot",
+    val shakeIntensity: Float = 0f
+)
+
+data class CameraKeyframe(
+    val id: String = UUID.randomUUID().toString(),
+    val timeMs: Long,
+    val state: CameraState,
+    val easing: EasingCurve = EasingCurve.EASE_IN_OUT
 )
 
 data class CharacterTimelineClip(
@@ -286,12 +314,14 @@ data class CharacterTimelineClip(
     val speed: Float = 1.0f,
     val intensity: Float = 1.0f,
     val facingRight: Boolean = true,
-    val reversed: Boolean = false
+    val reversed: Boolean = false,
+    val easing: EasingCurve = EasingCurve.EASE_IN_OUT,
+    val blendInMs: Long = 220L
 )
 
 data class SceneCharacterInstance(
     val characterId: String,
-    val x: Float = 0.35f,          // normalized 0..1
+    val x: Float = 0.35f,
     val y: Float = 0.78f,
     val scale: Float = 1.0f,
     val facingRight: Boolean = true,
@@ -363,7 +393,7 @@ data class DialogueLine(
 data class BackgroundAsset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val drawableName: String? = null,   // e.g. "img_bg_living_room"
+    val drawableName: String? = null,
     val importedUri: String? = null,
     val topColorHex: Long = 0xFF1E293B,
     val bottomColorHex: Long = 0xFF334155,
@@ -383,7 +413,9 @@ data class SceneModel(
     val fps: Int = 24,
     val lighting: LightingPreset = LightingPreset.DAYLIGHT,
     val weatherFx: WeatherFx = WeatherFx.NONE,
+    val transition: SceneTransition = SceneTransition.CROSS_DISSOLVE,
     val camera: CameraState = CameraState(),
+    val cameraKeyframes: List<CameraKeyframe> = emptyList(),
     val characters: List<SceneCharacterInstance> = emptyList(),
     val clips: List<CharacterTimelineClip> = emptyList(),
     val props: List<SceneProp> = emptyList(),

@@ -93,12 +93,24 @@ object JsonCodec {
     }.getOrDefault(BonePose())
 
     fun scenePayloadToJson(scene: SceneModel): String = JSONObject().apply {
+        put("transition", scene.transition.name)
         put("camera", JSONObject().apply {
             put("zoom", scene.camera.zoom.toDouble())
             put("panX", scene.camera.panX.toDouble())
             put("panY", scene.camera.panY.toDouble())
             put("rot", scene.camera.rotation.toDouble())
             put("shot", scene.camera.shotLabel)
+            put("shake", scene.camera.shakeIntensity.toDouble())
+        })
+        put("camKeys", JSONArray().apply {
+            scene.cameraKeyframes.forEach { ck ->
+                put(JSONObject().apply {
+                    put("id", ck.id); put("t", ck.timeMs); put("ease", ck.easing.name)
+                    put("zoom", ck.state.zoom.toDouble()); put("panX", ck.state.panX.toDouble())
+                    put("panY", ck.state.panY.toDouble()); put("rot", ck.state.rotation.toDouble())
+                    put("shot", ck.state.shotLabel); put("shake", ck.state.shakeIntensity.toDouble())
+                })
+            }
         })
         put("characters", JSONArray().apply {
             scene.characters.forEach { c ->
@@ -124,6 +136,7 @@ object JsonCodec {
                     put("sx", cl.startX.toDouble()); put("ex", cl.endX.toDouble())
                     put("sp", cl.speed.toDouble()); put("in", cl.intensity.toDouble())
                     put("fr", cl.facingRight); put("rev", cl.reversed)
+                    put("ease", cl.easing.name); put("bl", cl.blendInMs)
                 })
             }
         })
@@ -193,14 +206,36 @@ object JsonCodec {
 
     fun applyScenePayload(base: SceneModel, raw: String): SceneModel = runCatching {
         val o = JSONObject(raw)
+        val transition = runCatching { SceneTransition.valueOf(o.optString("transition", "CROSS_DISSOLVE")) }.getOrDefault(SceneTransition.CROSS_DISSOLVE)
         val camObj = o.optJSONObject("camera")
         val camera = if (camObj != null) CameraState(
             zoom = camObj.optDouble("zoom", 1.0).toFloat(),
             panX = camObj.optDouble("panX", 0.0).toFloat(),
             panY = camObj.optDouble("panY", 0.0).toFloat(),
             rotation = camObj.optDouble("rot", 0.0).toFloat(),
-            shotLabel = camObj.optString("shot", "Wide Shot")
+            shotLabel = camObj.optString("shot", "Wide Shot"),
+            shakeIntensity = camObj.optDouble("shake", 0.0).toFloat()
         ) else base.camera
+
+        val camKeys = mutableListOf<CameraKeyframe>()
+        o.optJSONArray("camKeys")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val ck = arr.getJSONObject(i)
+                camKeys.add(CameraKeyframe(
+                    id = ck.optString("id"),
+                    timeMs = ck.optLong("t", 0L),
+                    easing = runCatching { EasingCurve.valueOf(ck.optString("ease", "EASE_IN_OUT")) }.getOrDefault(EasingCurve.EASE_IN_OUT),
+                    state = CameraState(
+                        zoom = ck.optDouble("zoom", 1.0).toFloat(),
+                        panX = ck.optDouble("panX", 0.0).toFloat(),
+                        panY = ck.optDouble("panY", 0.0).toFloat(),
+                        rotation = ck.optDouble("rot", 0.0).toFloat(),
+                        shotLabel = ck.optString("shot", "Shot"),
+                        shakeIntensity = ck.optDouble("shake", 0.0).toFloat()
+                    )
+                ))
+            }
+        }
 
         val chars = mutableListOf<SceneCharacterInstance>()
         o.optJSONArray("characters")?.let { arr ->
@@ -237,7 +272,9 @@ object JsonCodec {
                     speed = cl.optDouble("sp", 1.0).toFloat(),
                     intensity = cl.optDouble("in", 1.0).toFloat(),
                     facingRight = cl.optBoolean("fr", true),
-                    reversed = cl.optBoolean("rev", false)
+                    reversed = cl.optBoolean("rev", false),
+                    easing = runCatching { EasingCurve.valueOf(cl.optString("ease", "EASE_IN_OUT")) }.getOrDefault(EasingCurve.EASE_IN_OUT),
+                    blendInMs = cl.optLong("bl", 220L)
                 ))
             }
         }
@@ -346,7 +383,9 @@ object JsonCodec {
         }
 
         base.copy(
+            transition = transition,
             camera = camera,
+            cameraKeyframes = camKeys,
             characters = chars,
             clips = clips,
             props = props,

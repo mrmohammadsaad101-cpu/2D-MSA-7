@@ -47,12 +47,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.WarningAmber
 import com.example.msa7.core.AspectRatioOption
 import com.example.msa7.core.ExportRecord
 import com.example.msa7.core.ExportResolution
 import com.example.msa7.core.ProjectModel
 import com.example.msa7.core.SceneModel
+import com.example.msa7.core.SceneTransition
 import com.example.msa7.ui.ExportTaskState
+import com.example.msa7.video.Mp4VideoExporter
 
 @Composable
 fun ExportScreen(
@@ -68,8 +73,11 @@ fun ExportScreen(
         aspect: AspectRatioOption,
         fps: Int,
         subtitles: Boolean,
-        titleCard: Boolean
+        titleCard: Boolean,
+        outroCard: Boolean
     ) -> Unit,
+    onSetSceneTransition: (String, SceneTransition) -> Unit = { _, _ -> },
+    onMoveSceneOrder: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onDismissState: () -> Unit
 ) {
     val context = LocalContext.current
@@ -82,12 +90,17 @@ fun ExportScreen(
     var fps by remember { mutableIntStateOf(24) }
     var subtitles by remember { mutableStateOf(true) }
     var titleCard by remember { mutableStateOf(true) }
+    var outroCard by remember { mutableStateOf(true) }
 
     val projectScenes = remember(scenes, project?.id) {
-        if (project != null) scenes.filter { it.projectId == project.id } else scenes
+        val list = if (project != null) scenes.filter { it.projectId == project.id } else scenes
+        list.sortedBy { it.sceneNumber }
     }
     val scenesToRender = if (renderFullEpisode) projectScenes else listOfNotNull(activeScene)
-    val totalSec = scenesToRender.sumOf { it.durationMs } / 1000f
+    val preflight = remember(scenesToRender, resolution, aspect, fps) {
+        Mp4VideoExporter.validateExport(scenesToRender, resolution, aspect, fps)
+    }
+    val totalSec = preflight.totalDurationMs / 1000f
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -163,9 +176,46 @@ fun ExportScreen(
                         Text("Opening Title Card")
                         Switch(checked = titleCard, onCheckedChange = { titleCard = it })
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ending Credits Card")
+                        Switch(checked = outroCard, onCheckedChange = { outroCard = it })
+                    }
+
+                    // Pre-Flight Validation Summary
+                    Surface(
+                        color = if (preflight.issues.isEmpty()) Color(0xFF0E3A2B) else Color(0xFF3B280D),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (preflight.issues.isEmpty()) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = if (preflight.issues.isEmpty()) Color(0xFF34D399) else Color(0xFFFBBF24),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Pre-Flight: ${preflight.width}×${preflight.height} • ${preflight.totalFrames} frames • ~${preflight.estimatedSizeKb} KB",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                            if (preflight.issues.isNotEmpty()) {
+                                Text(
+                                    "${preflight.issues.size} continuity warning(s): ${preflight.issues.first().first} — ${preflight.issues.first().second.message}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFDE68A)
+                                )
+                            } else {
+                                Text("All scenes passed QA continuity checks.", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7F3D0))
+                            }
+                        }
+                    }
 
                     Text(
-                        "Total duration: ${"%.1f".format(totalSec)}s • Est. frames: ${(totalSec * fps).toInt()}",
+                        "Total duration: ${"%.1f".format(totalSec)}s • H.264 AVC",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -173,13 +223,54 @@ fun ExportScreen(
                     Button(
                         enabled = scenesToRender.isNotEmpty() && exportState !is ExportTaskState.Rendering,
                         onClick = {
-                            onStartExport(renderTitle, scenesToRender, resolution, aspect, fps, subtitles, titleCard)
+                            onStartExport(renderTitle, scenesToRender, resolution, aspect, fps, subtitles, titleCard, outroCard)
                         },
                         modifier = Modifier.fillMaxWidth().testTag("export_mp4_button")
                     ) {
                         Icon(Icons.Rounded.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Render MP4 Video")
+                    }
+                }
+            }
+        }
+
+        // Episode Scene Sequence & Transitions Editor
+        if (renderFullEpisode && projectScenes.isNotEmpty()) {
+            item { Text("Episode Sequence & Transitions", style = MaterialTheme.typography.titleLarge) }
+            items(projectScenes, key = { "seq_${it.id}" }) { sc ->
+                val idx = projectScenes.indexOf(sc)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("#${sc.sceneNumber} ${sc.title}", style = MaterialTheme.typography.titleMedium)
+                                Text("${"%.1f".format(sc.durationMs / 1000f)}s • ${sc.clips.size} clips • ${sc.dialogue.size} lines", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row {
+                                androidx.compose.material3.IconButton(
+                                    enabled = idx > 0,
+                                    onClick = { onMoveSceneOrder(sc.projectId, sc.id, true) }
+                                ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move Scene Up") }
+                                androidx.compose.material3.IconButton(
+                                    enabled = idx < projectScenes.lastIndex,
+                                    onClick = { onMoveSceneOrder(sc.projectId, sc.id, false) }
+                                ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move Scene Down") }
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(SceneTransition.entries) { tr ->
+                                FilterChip(
+                                    selected = sc.transition == tr,
+                                    onClick = { onSetSceneTransition(sc.id, tr) },
+                                    label = { Text(tr.label) }
+                                )
+                            }
+                        }
                     }
                 }
             }
