@@ -11,21 +11,27 @@ import com.example.R
 import com.example.msa7.actions.ActionLibrary
 import com.example.msa7.ai.Msa7AiService
 import com.example.msa7.ai.ScriptToSceneEngine
+import com.example.msa7.animation.AutoCameraEngine
 import com.example.msa7.animation.ContinuityChecker
 import com.example.msa7.animation.ContinuityIssue
 import com.example.msa7.audio.AudioStudioEngine
+import com.example.msa7.audio.BuiltInSfx
 import com.example.msa7.audio.LipSyncEngine
+import com.example.msa7.audio.SfxGenerator
 import com.example.msa7.core.ActionCategory
 import com.example.msa7.core.ActionMotionKind
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.AiSceneDirective
 import com.example.msa7.core.AspectRatioOption
 import com.example.msa7.core.AudioClip
+import com.example.msa7.core.AudioTrackKind
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
 import com.example.msa7.core.CameraKeyframe
 import com.example.msa7.core.CameraState
+import com.example.msa7.core.CastKitLibrary
 import com.example.msa7.core.CelFrame
+import com.example.msa7.core.CharacterKit
 import com.example.msa7.core.EasingCurve
 import com.example.msa7.core.SceneTransition
 import com.example.msa7.core.CharacterModel
@@ -67,6 +73,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
 
 private const val TAG = "StudioViewModel"
 
@@ -184,11 +193,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _activeCelIndex = MutableStateFlow(0)
     val activeCelIndex: StateFlow<Int> = _activeCelIndex.asStateFlow()
 
+    private val _previewTtsEnabled = MutableStateFlow(true)
+    val previewTtsEnabled: StateFlow<Boolean> = _previewTtsEnabled.asStateFlow()
+
+    private val _favoriteExpressionIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteExpressionIds: StateFlow<Set<String>> = _favoriteExpressionIds.asStateFlow()
+
+    private val _favoriteActionIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteActionIds: StateFlow<Set<String>> = _favoriteActionIds.asStateFlow()
+
+    private val castKitPrefs = application.getSharedPreferences("msa7_cast_kits", android.content.Context.MODE_PRIVATE)
+    private val _customCastKits = MutableStateFlow<List<CharacterKit>>(loadCustomCastKits())
+    val castKits: StateFlow<List<CharacterKit>> = _customCastKits
+        .map { custom -> CastKitLibrary.builtIn + custom }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CastKitLibrary.builtIn)
+
+    private val triggeredAudioIds = mutableSetOf<String>()
+    private val triggeredDialogueIds = mutableSetOf<String>()
+
     private val _bgBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val bgBitmaps: StateFlow<Map<String, Bitmap>> = _bgBitmaps.asStateFlow()
 
     private val _charBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val charBitmaps: StateFlow<Map<String, Bitmap>> = _charBitmaps.asStateFlow()
+
+    private fun loadCustomCastKits(): List<CharacterKit> {
+        val raw = castKitPrefs.getString("kits_json", null) ?: return emptyList()
+        return CastKitLibrary.kitsFromJson(raw)
+    }
+
+    private fun persistCustomCastKits(list: List<CharacterKit>) {
+        castKitPrefs.edit().putString("kits_json", CastKitLibrary.kitsToJson(list)).apply()
+    }
 
     private val undoStack = ArrayDeque<Pair<String, SceneModel>>()
     private val redoStack = ArrayDeque<Pair<String, SceneModel>>()
@@ -379,6 +415,56 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return repo.exportProjectArchive(project, projScenes, characters.value)
     }
 
+    fun importProjectArchiveJson(rawJson: String) {
+        viewModelScope.launch {
+            runCatching {
+                val root = JSONObject(rawJson)
+                val pObj = root.optJSONObject("project") ?: throw IllegalArgumentException("Missing 'project' block")
+                val newProjId = Msa7Repository.newId("proj")
+                val proj = ProjectModel(
+                    id = newProjId,
+                    title = (pObj.optString("title", "Imported Project") + " (Imported)").take(64),
+                    description = pObj.optString("description", ""),
+                    folder = pObj.optString("folder", "Imported"),
+                    style = runCatching { StudioStyle.valueOf(pObj.optString("style", "CARTOON_2D")) }.getOrDefault(StudioStyle.CARTOON_2D),
+                    fps = pObj.optInt("fps", 24).coerceIn(12, 30),
+                    aspectRatio = runCatching { AspectRatioOption.valueOf(pObj.optString("aspect", "LANDSCAPE_16_9")) }.getOrDefault(AspectRatioOption.LANDSCAPE_16_9),
+                    screenplay = pObj.optString("screenplay", ""),
+                    coverBgId = backgrounds.value.firstOrNull()?.id ?: "bg_living_room"
+                )
+                repo.saveProject(proj)
+                val scenesArr = root.optJSONArray("scenes")
+                var firstScene: SceneModel? = null
+                if (scenesArr != null) {
+                    for (i in 0 until scenesArr.length()) {
+                        val sObj = scenesArr.getJSONObject(i)
+                        val base = SceneModel(
+                            id = Msa7Repository.newId("scene"),
+                            projectId = newProjId,
+                            episodeNumber = sObj.optInt("ep", 1),
+                            sceneNumber = sObj.optInt("num", i + 1),
+                            title = sObj.optString("title", "Scene ${i + 1}"),
+                            backgroundId = sObj.optString("bg", "bg_living_room"),
+                            durationMs = sObj.optLong("dur", 8000L).coerceAtLeast(1000L),
+                            fps = sObj.optInt("fps", proj.fps),
+                            lighting = runCatching { LightingPreset.valueOf(sObj.optString("light", "DAYLIGHT")) }.getOrDefault(LightingPreset.DAYLIGHT),
+                            weatherFx = runCatching { WeatherFx.valueOf(sObj.optString("fx", "NONE")) }.getOrDefault(WeatherFx.NONE)
+                        )
+                        val payload = sObj.optString("payload", "")
+                        val scene = if (payload.isNotBlank()) com.example.msa7.core.JsonCodec.applyScenePayload(base, payload) else base
+                        repo.saveScene(scene)
+                        if (firstScene == null) firstScene = scene
+                    }
+                }
+                if (firstScene != null) openSceneInStudio(firstScene)
+                _toastMessage.value = "Imported archive \"${proj.title}\""
+            }.onFailure {
+                Log.e(TAG, "Archive import failed", it)
+                _toastMessage.value = "Invalid archive JSON: ${it.localizedMessage}"
+            }
+        }
+    }
+
     // Characters
     fun saveCharacter(c: CharacterModel) {
         viewModelScope.launch {
@@ -394,11 +480,84 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun duplicateCharacter(c: CharacterModel) {
+        viewModelScope.launch {
+            val copy = c.copy(
+                id = Msa7Repository.newId("char"),
+                name = "${c.name} Copy",
+                createdAt = System.currentTimeMillis()
+            )
+            repo.saveCharacter(copy)
+            _toastMessage.value = "Duplicated ${c.name}"
+        }
+    }
+
+    fun testCharacterVoice(c: CharacterModel) {
+        val sample = if (c.voiceProfileName.contains("AR", ignoreCase = true) && c.voiceProfileName.contains("Egypt", ignoreCase = true)) {
+            "أهلاً يا صديقي! ده اختبار صوت الشخصية."
+        } else if (c.voiceProfileName.startsWith("Arabic", ignoreCase = true)) {
+            "مرحباً! هذا اختبار لصوت الشخصية داخل الاستوديو."
+        } else {
+            "Hi! I am ${c.name}, ready for action in 2D MSA 7."
+        }
+        if (!audioEngine.isTtsAvailable) {
+            _toastMessage.value = "Text-to-Speech engine not ready on this device"
+            return
+        }
+        audioEngine.speakDialogue(sample, c.voicePitch, c.voiceSpeed, c.voiceProfileName)
+        _toastMessage.value = "Testing ${c.name}'s voice…"
+    }
+
+    // Reusable Cast Kits (State-Machine / Series Rig Templates)
+    fun saveCharacterAsKit(c: CharacterModel, kitName: String) {
+        val kit = CastKitLibrary.fromCharacter(c, kitName)
+        val next = _customCastKits.value + kit
+        _customCastKits.value = next
+        persistCustomCastKits(next)
+        _toastMessage.value = "Saved Cast Kit \"${kit.name}\""
+    }
+
+    fun deleteCustomKit(kitId: String) {
+        val next = _customCastKits.value.filterNot { it.id == kitId }
+        _customCastKits.value = next
+        persistCustomCastKits(next)
+        _toastMessage.value = "Cast Kit removed"
+    }
+
+    fun applyKitToCharacter(target: CharacterModel, kit: CharacterKit): CharacterModel {
+        val updated = CastKitLibrary.applyKitToCharacter(target, kit)
+        viewModelScope.launch { repo.saveCharacter(updated) }
+        _toastMessage.value = "Applied \"${kit.name}\" kit to ${target.name}"
+        return updated
+    }
+
+    fun spawnCharacterFromKit(kit: CharacterKit): CharacterModel {
+        val spawned = CastKitLibrary.spawnCharacterFromKit(kit, characters.value.size)
+        viewModelScope.launch { repo.saveCharacter(spawned) }
+        _toastMessage.value = "Spawned \"${spawned.name}\" from kit"
+        return spawned
+    }
+
     // Expressions & Actions
     fun saveCustomExpression(preset: FacialExpressionPreset) {
         viewModelScope.launch {
             repo.saveCustomExpression(preset.copy(isCustom = true))
             _toastMessage.value = "Saved expression \"${preset.name}\""
+        }
+    }
+
+    fun deleteCustomExpression(id: String) {
+        viewModelScope.launch {
+            repo.deleteCustomExpression(id)
+            _toastMessage.value = "Deleted custom expression"
+        }
+    }
+
+    fun toggleExpressionFavorite(id: String) {
+        val cur = _favoriteExpressionIds.value
+        _favoriteExpressionIds.value = if (id in cur) cur - id else cur + id
+        customExpressions.value.firstOrNull { it.id == id }?.let { ex ->
+            viewModelScope.launch { repo.saveCustomExpression(ex.copy(isFavorite = !ex.isFavorite)) }
         }
     }
 
@@ -409,10 +568,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun deleteCustomAction(id: String) {
+        viewModelScope.launch {
+            repo.deleteCustomAction(id)
+            _toastMessage.value = "Deleted custom action"
+        }
+    }
+
+    fun toggleActionFavorite(id: String) {
+        val cur = _favoriteActionIds.value
+        _favoriteActionIds.value = if (id in cur) cur - id else cur + id
+        customActions.value.firstOrNull { it.id == id }?.let { ac ->
+            viewModelScope.launch { repo.saveCustomAction(ac.copy(isFavorite = !ac.isFavorite)) }
+        }
+    }
+
     fun addBackground(bg: BackgroundAsset) {
         viewModelScope.launch {
             repo.saveBackground(bg)
             _toastMessage.value = "Added background \"${bg.name}\""
+        }
+    }
+
+    fun deleteBackground(id: String) {
+        if (id == "bg_green_screen" || id == "bg_blue_screen") {
+            _toastMessage.value = "Built-in chroma screens cannot be removed"
+            return
+        }
+        viewModelScope.launch {
+            repo.deleteBackground(id)
+            _toastMessage.value = "Removed background"
         }
     }
 
@@ -563,6 +748,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         mutateScene(label = "Delete Camera Key") { s ->
             s.copy(cameraKeyframes = s.cameraKeyframes.filterNot { it.id == id })
         }
+    }
+
+    fun applyAutoCutCamera() {
+        val cur = _activeScene.value ?: return
+        val generated = AutoCameraEngine.generateSmartCameraKeyframes(cur)
+        mutateScene(label = "Auto-Cut Camera") { s ->
+            s.copy(cameraKeyframes = generated)
+        }
+        _toastMessage.value = "Generated ${generated.size} smart camera keyframes!"
     }
 
     // Dialogue CRUD (auto-timed via LipSyncEngine)
@@ -832,6 +1026,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateCelExposure(delta: Int) {
+        mutateScene(label = "Cel Exposure") { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            val nextExp = (frame.exposure + delta).coerceIn(1, 12)
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(exposure = nextExp)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun updateCelLayerOpacity(layerIdx: Int, opacity: Float) {
+        mutateScene(pushUndo = false) { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            if (layerIdx !in frame.layers.indices) return@mutateScene s
+            val l = frame.layers[layerIdx]
+            val newLayers = frame.layers.toMutableList().apply { set(layerIdx, l.copy(opacity = opacity.coerceIn(0.05f, 1f))) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
+    fun deleteCelLayer(layerIdx: Int) {
+        mutateScene(label = "Delete Layer") { s ->
+            val cIdx = _activeCelIndex.value.coerceIn(0, s.celFrames.lastIndex)
+            val frame = s.celFrames[cIdx]
+            if (frame.layers.size <= 1 || layerIdx !in frame.layers.indices) return@mutateScene s
+            val newLayers = frame.layers.toMutableList().apply { removeAt(layerIdx) }
+            val newFrames = s.celFrames.toMutableList().apply { set(cIdx, frame.copy(layers = newLayers)) }
+            s.copy(celFrames = newFrames)
+        }
+    }
+
     // Scene helpers
     fun addCharacterToStage(charId: String) {
         mutateScene { s ->
@@ -843,6 +1070,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             _selectedCharacterId.value = charId
             s.copy(characters = next)
+        }
+    }
+
+    fun removeCharacterFromStage(charId: String) {
+        mutateScene(label = "Remove Character") { s ->
+            val next = s.characters.filterNot { it.characterId == charId }
+            if (_selectedCharacterId.value == charId) {
+                _selectedCharacterId.value = next.firstOrNull()?.characterId
+            }
+            s.copy(characters = next)
+        }
+    }
+
+    fun reorderCharacterZ(charId: String, delta: Int) {
+        mutateScene(label = "Reorder Layer") { s ->
+            s.copy(characters = s.characters.map {
+                if (it.characterId == charId) it.copy(zOrder = (it.zOrder + delta).coerceIn(0, 20)) else it
+            })
         }
     }
 
@@ -913,24 +1158,114 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _toastMessage.value = "Interaction \"$interactionLabel\" applied"
     }
 
-    // Playback Loop
+    // Playback Loop (with real synchronized AudioClips + TTS Dialogue!)
+    fun togglePreviewTts(enabled: Boolean) {
+        _previewTtsEnabled.value = enabled
+        if (!enabled) audioEngine.stopTts()
+    }
+
     fun togglePlayback() {
         if (_isPlaying.value) pausePlayback() else startPlayback()
     }
 
     fun startPlayback() {
         if (playbackJob?.isActive == true) return
+        audioEngine.stopAllPreviewAudio()
+        triggeredAudioIds.clear()
+        triggeredDialogueIds.clear()
         _isPlaying.value = true
+
+        val initialPos = _playheadMs.value
+        val initialScene = _activeScene.value
+        if (initialScene != null && initialPos > 0L) {
+            triggerAudioAtPlayhead(initialScene, initialPos, allowMidClipSeek = true)
+        }
+
         playbackJob = viewModelScope.launch {
             var last = System.currentTimeMillis()
             while (_isPlaying.value) {
                 val now = System.currentTimeMillis()
                 val dt = (now - last).coerceIn(1L, 80L)
                 last = now
-                val dur = _activeScene.value?.durationMs?.coerceAtLeast(1000L) ?: 8000L
+                val scene = _activeScene.value
+                val dur = scene?.durationMs?.coerceAtLeast(1000L) ?: 8000L
                 val next = _playheadMs.value + dt
-                _playheadMs.value = if (next >= dur) 0L else next
+                if (next >= dur) {
+                    _playheadMs.value = 0L
+                    triggeredAudioIds.clear()
+                    triggeredDialogueIds.clear()
+                    audioEngine.stopAllPreviewAudio()
+                } else {
+                    _playheadMs.value = next
+                    if (scene != null) {
+                        triggerAudioAtPlayhead(scene, next, allowMidClipSeek = false)
+                    }
+                }
                 delay(16L)
+            }
+        }
+    }
+
+    private fun triggerAudioAtPlayhead(scene: SceneModel, posMs: Long, allowMidClipSeek: Boolean) {
+        // Compute live music ducking state when auto-ducking is enabled
+        val voiceActiveNow = scene.autoDuckMusic && (
+            scene.dialogue.any { it.text.isNotBlank() && posMs in it.startMs..(it.startMs + it.durationMs) } ||
+                scene.audioClips.any { it.kind == AudioTrackKind.VOICE && posMs in it.startMs..(it.startMs + it.durationMs) }
+            )
+
+        // 1) Play recorded/imported audio clips, procedural SFX, and music beds
+        scene.audioClips.forEach { clip ->
+            val end = clip.startMs + clip.durationMs
+            val inRange = posMs in clip.startMs..end
+            val targetVol = if (clip.kind == AudioTrackKind.MUSIC && voiceActiveNow) {
+                (clip.volume * 0.26f).coerceIn(0f, 1f)
+            } else {
+                clip.volume.coerceIn(0f, 1f)
+            }
+            if (inRange && clip.id in triggeredAudioIds) {
+                // Dynamically duck or restore active music clips in real time
+                if (clip.kind == AudioTrackKind.MUSIC) {
+                    audioEngine.setPreviewClipVolume(clip.id, targetVol)
+                }
+            }
+            if (inRange && clip.id !in triggeredAudioIds) {
+                val shouldStart = allowMidClipSeek || (posMs - clip.startMs) < 160L
+                if (shouldStart && clip.filePath.isNotBlank() && File(clip.filePath).exists()) {
+                    triggeredAudioIds.add(clip.id)
+                    audioEngine.playPreviewClip(
+                        clipId = clip.id,
+                        filePath = clip.filePath,
+                        seekOffsetMs = (posMs - clip.startMs).coerceAtLeast(0L),
+                        volume = targetVol
+                    )
+                }
+            }
+        }
+
+        // 2) Play TTS dialogue lines (if enabled & no recorded/imported VOICE clip covers that character here)
+        if (_previewTtsEnabled.value && audioEngine.isTtsAvailable) {
+            scene.dialogue.forEach { dl ->
+                val end = dl.startMs + dl.durationMs
+                val inRange = posMs in dl.startMs..end
+                if (inRange && dl.id !in triggeredDialogueIds) {
+                    val shouldSpeak = allowMidClipSeek || (posMs - dl.startMs) < 180L
+                    val hasRecorded = scene.audioClips.any { c ->
+                        c.kind == AudioTrackKind.VOICE &&
+                            c.characterId == dl.characterId &&
+                            abs(c.startMs - dl.startMs) <= 450L &&
+                            File(c.filePath).exists()
+                    }
+                    if (shouldSpeak && !hasRecorded && dl.text.isNotBlank()) {
+                        triggeredDialogueIds.add(dl.id)
+                        val ch = characters.value.firstOrNull { it.id == dl.characterId }
+                        audioEngine.speakDialogue(
+                            text = dl.text,
+                            pitch = ch?.voicePitch ?: 1.0f,
+                            speed = ch?.voiceSpeed ?: 1.0f,
+                            profileHint = ch?.voiceProfileName ?: ""
+                        )
+                    }
+                }
             }
         }
     }
@@ -939,15 +1274,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isPlaying.value = false
         playbackJob?.cancel()
         playbackJob = null
+        audioEngine.stopAllPreviewAudio()
     }
 
     fun seekTo(ms: Long) {
         val dur = _activeScene.value?.durationMs ?: 8000L
         _playheadMs.value = ms.coerceIn(0L, dur)
+        triggeredAudioIds.clear()
+        triggeredDialogueIds.clear()
+        if (!_isPlaying.value) {
+            audioEngine.stopAllPreviewAudio()
+        }
     }
 
     // Audio Studio
     fun startVoiceRecording() {
+        audioEngine.stopAllPreviewAudio()
         runCatching {
             audioEngine.startRecording("Voice Take")
             _isRecordingAudio.value = true
@@ -965,10 +1307,92 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isRecordingAudio.value = false
         _recordingLevel.value = 0f
         val clip = audioEngine.stopRecording(characterId, "Voice ${System.currentTimeMillis() % 1000}") ?: return
-        mutateScene { s ->
-            s.copy(audioClips = s.audioClips + clip.copy(startMs = _playheadMs.value))
+        mutateScene(label = "Record Voice") { s ->
+            val nextDur = maxOf(s.durationMs, _playheadMs.value + clip.durationMs + 200L)
+            s.copy(durationMs = nextDur, audioClips = s.audioClips + clip.copy(startMs = _playheadMs.value))
         }
         _toastMessage.value = "Voice recorded & lip-sync visemes mapped"
+    }
+
+    fun importVoiceClip(uri: Uri, characterId: String?) {
+        viewModelScope.launch {
+            _toastMessage.value = "Importing voice & extracting waveform…"
+            val clip = audioEngine.importAudioFromUri(uri, characterId, _playheadMs.value)
+            if (clip != null) {
+                mutateScene(label = "Import Voice") { s ->
+                    val nextDur = maxOf(s.durationMs, clip.startMs + clip.durationMs + 300L)
+                    s.copy(durationMs = nextDur, audioClips = s.audioClips + clip)
+                }
+                _toastMessage.value = "Imported \"${clip.label}\" (${"%.1f".format(clip.durationMs / 1000f)}s)"
+            } else {
+                _toastMessage.value = "Could not import selected audio file"
+            }
+        }
+    }
+
+    fun previewDialogueTts(line: DialogueLine) {
+        if (!audioEngine.isTtsAvailable) {
+            _toastMessage.value = "Text-to-Speech not available on this device"
+            return
+        }
+        val ch = characters.value.firstOrNull { it.id == line.characterId }
+        audioEngine.speakDialogue(
+            text = line.text,
+            pitch = ch?.voicePitch ?: 1.0f,
+            speed = ch?.voiceSpeed ?: 1.0f,
+            profileHint = ch?.voiceProfileName ?: ""
+        )
+    }
+
+    fun bakeDialogueToAudioClip(line: DialogueLine) {
+        viewModelScope.launch {
+            val ch = characters.value.firstOrNull { it.id == line.characterId }
+            _toastMessage.value = "Baking TTS voice clip…"
+            val clip = audioEngine.bakeTtsToClip(
+                text = line.text,
+                characterId = line.characterId,
+                label = "${ch?.name ?: "Voice"}: ${line.text.take(14)}",
+                startMs = line.startMs,
+                pitch = ch?.voicePitch ?: 1.0f,
+                speed = ch?.voiceSpeed ?: 1.0f,
+                profileHint = ch?.voiceProfileName ?: ""
+            )
+            if (clip != null) {
+                mutateScene(label = "Bake TTS Clip") { s ->
+                    val nextDur = maxOf(s.durationMs, clip.startMs + clip.durationMs + 250L)
+                    s.copy(durationMs = nextDur, audioClips = s.audioClips + clip)
+                }
+                _toastMessage.value = "TTS baked to editable audio track!"
+            } else {
+                _toastMessage.value = "TTS synthesis failed — check device TTS voices"
+            }
+        }
+    }
+
+    fun deleteAudioClip(clipId: String) {
+        mutateScene(label = "Delete Audio") { s ->
+            s.copy(audioClips = s.audioClips.filterNot { it.id == clipId })
+        }
+        _toastMessage.value = "Audio clip deleted"
+    }
+
+    fun updateAudioClip(clipId: String, transform: (AudioClip) -> AudioClip) {
+        mutateScene(pushUndo = false) { s ->
+            s.copy(audioClips = s.audioClips.map { if (it.id == clipId) transform(it) else it })
+        }
+    }
+
+    fun addProceduralSfx(sfx: BuiltInSfx) {
+        viewModelScope.launch {
+            _toastMessage.value = "Synthesizing ${sfx.label}…"
+            val clip = SfxGenerator.generateClip(getApplication(), sfx, _playheadMs.value)
+            mutateScene(label = "Add ${sfx.label}") { s ->
+                val nextDur = maxOf(s.durationMs, clip.startMs + clip.durationMs + 250L)
+                s.copy(durationMs = nextDur, audioClips = s.audioClips + clip)
+            }
+            audioEngine.playClip(clip.filePath, clip.volume)
+            _toastMessage.value = "Added ${sfx.label} (${sfx.kind.label}) at ${"%.1f".format(clip.startMs / 1000f)}s"
+        }
     }
 
     // Settings
@@ -1122,7 +1546,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Real MP4 Video Export via MediaCodec + MediaMuxer
+    // Real H.264 + AAC MP4 Video Export via MediaCodec + MediaMuxer
     fun startMp4Export(
         title: String,
         scenesToRender: List<SceneModel>,
@@ -1131,12 +1555,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         fps: Int,
         includeSubtitles: Boolean,
         includeTitleCard: Boolean,
-        includeOutroCard: Boolean = false
+        includeOutroCard: Boolean = false,
+        includeAudio: Boolean = true,
+        includeTtsVoices: Boolean = true
     ) {
         if (scenesToRender.isEmpty()) return
+        pausePlayback()
         val projId = scenesToRender.first().projectId
         viewModelScope.launch {
-            _exportState.value = ExportTaskState.Rendering(0f, "Initializing H.264 encoder…")
+            _exportState.value = ExportTaskState.Rendering(0f, "Initializing H.264 + AAC encoder…")
             try {
                 val record = Mp4VideoExporter.exportScenesToMp4(
                     context = getApplication(),
@@ -1155,6 +1582,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     includeSubtitles = includeSubtitles,
                     includeTitleCard = includeTitleCard,
                     includeOutroCard = includeOutroCard,
+                    audioEngine = audioEngine,
+                    includeAudio = includeAudio,
+                    includeTtsVoices = includeTtsVoices,
                     onProgress = { p, msg ->
                         _exportState.value = ExportTaskState.Rendering(p, msg)
                     }
@@ -1166,6 +1596,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 Log.e(TAG, "MP4 export failed", e)
                 _exportState.value = ExportTaskState.Error(e.localizedMessage ?: "Video export failed on this device.")
+            }
+        }
+    }
+
+    fun startWavAudioExport(
+        title: String,
+        scenesToRender: List<SceneModel>,
+        includeAudio: Boolean = true,
+        includeTtsVoices: Boolean = true
+    ) {
+        if (scenesToRender.isEmpty()) return
+        pausePlayback()
+        val projId = scenesToRender.first().projectId
+        viewModelScope.launch {
+            _exportState.value = ExportTaskState.Rendering(0f, "Preparing audio soundtrack…")
+            try {
+                val (file, uri) = Mp4VideoExporter.exportMixedAudioToWav(
+                    context = getApplication(),
+                    title = title,
+                    scenes = scenesToRender,
+                    allCharacters = characters.value,
+                    audioEngine = audioEngine,
+                    includeAudio = includeAudio,
+                    includeTtsVoices = includeTtsVoices,
+                    onProgress = { p, msg -> _exportState.value = ExportTaskState.Rendering(p, msg) }
+                )
+                val dur = scenesToRender.sumOf { it.durationMs.coerceAtLeast(1000L) }
+                val rec = ExportRecord(
+                    projectId = projId,
+                    sceneTitle = "$title (WAV)",
+                    filePath = file.absolutePath,
+                    contentUri = uri?.toString(),
+                    resolution = "WAV 44kHz",
+                    fps = 0,
+                    aspectRatio = "Audio",
+                    durationMs = dur,
+                    sizeBytes = file.length()
+                )
+                repo.saveExport(rec)
+                _exportState.value = ExportTaskState.Done(rec)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "WAV export failed", e)
+                _exportState.value = ExportTaskState.Error(e.localizedMessage ?: "Audio export failed.")
             }
         }
     }

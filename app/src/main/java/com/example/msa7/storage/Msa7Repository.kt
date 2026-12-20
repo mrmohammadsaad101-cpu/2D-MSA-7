@@ -105,15 +105,24 @@ class Msa7Repository(private val dao: Msa7Dao) {
      * on first launch so the studio immediately runs with real interactive animation.
      */
     suspend fun ensureStarterData() {
+        val starterBackgrounds = listOf(
+            BackgroundAsset("bg_living_room", "Sunny Living Room", drawableName = "img_bg_living_room", topColorHex = 0xFFFDE68A, bottomColorHex = 0xFFD97706, category = "Interior"),
+            BackgroundAsset("bg_street_cafe", "Corner Street Cafe", drawableName = "img_bg_street", topColorHex = 0xFF38BDF8, bottomColorHex = 0xFFFB923C, category = "Exterior"),
+            BackgroundAsset("bg_night_rooftop", "Night Rooftop", drawableName = "img_bg_studio_night", topColorHex = 0xFF0F172A, bottomColorHex = 0xFF312E81, category = "Night"),
+            BackgroundAsset("bg_green_screen", "Green Screen (Chroma)", topColorHex = 0xFF00B140, bottomColorHex = 0xFF00B140, category = "Chroma"),
+            BackgroundAsset("bg_blue_screen", "Blue Screen (Chroma)", topColorHex = 0xFF0047AB, bottomColorHex = 0xFF0047AB, category = "Chroma"),
+            BackgroundAsset("bg_white_studio", "Pure White Studio", topColorHex = 0xFFFFFFFF, bottomColorHex = 0xFFFFFFFF, category = "Studio"),
+            BackgroundAsset("bg_black_void", "Black Void Studio", topColorHex = 0xFF05070B, bottomColorHex = 0xFF05070B, category = "Studio"),
+            BackgroundAsset("bg_stage_cyan", "Studio Cyclorama", topColorHex = 0xFF0E7490, bottomColorHex = 0xFF0F172A, category = "Studio"),
+            BackgroundAsset("bg_sunset_park", "Golden Sunset Gradient", topColorHex = 0xFFEA580C, bottomColorHex = 0xFF1E1B4B, category = "Mood"),
+            BackgroundAsset("bg_paper_white", "Clean Animation Paper", topColorHex = 0xFFF8FAFC, bottomColorHex = 0xFFE2E8F0, category = "Sketch")
+        )
         if (dao.countBackgrounds() == 0) {
-            listOf(
-                BackgroundAsset("bg_living_room", "Sunny Living Room", drawableName = "img_bg_living_room", topColorHex = 0xFFFDE68A, bottomColorHex = 0xFFD97706, category = "Interior"),
-                BackgroundAsset("bg_street_cafe", "Corner Street Cafe", drawableName = "img_bg_street", topColorHex = 0xFF38BDF8, bottomColorHex = 0xFFFB923C, category = "Exterior"),
-                BackgroundAsset("bg_night_rooftop", "Night Rooftop", drawableName = "img_bg_studio_night", topColorHex = 0xFF0F172A, bottomColorHex = 0xFF312E81, category = "Night"),
-                BackgroundAsset("bg_stage_cyan", "Studio Cyclorama", topColorHex = 0xFF0E7490, bottomColorHex = 0xFF0F172A, category = "Studio"),
-                BackgroundAsset("bg_sunset_park", "Golden Sunset Gradient", topColorHex = 0xFFEA580C, bottomColorHex = 0xFF1E1B4B, category = "Mood"),
-                BackgroundAsset("bg_paper_white", "Clean Animation Paper", topColorHex = 0xFFF8FAFC, bottomColorHex = 0xFFE2E8F0, category = "Sketch")
-            ).forEach { saveBackground(it) }
+            starterBackgrounds.forEach { saveBackground(it) }
+        } else {
+            // Upgrade path: always ensure chroma-key Green Screen & Blue Screen exist
+            starterBackgrounds.filter { it.category == "Chroma" || it.id == "bg_white_studio" || it.id == "bg_black_void" }
+                .forEach { saveBackground(it) }
         }
 
         if (dao.countCharacters() == 0) {

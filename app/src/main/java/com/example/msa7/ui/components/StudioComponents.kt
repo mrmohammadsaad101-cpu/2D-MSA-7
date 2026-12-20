@@ -69,7 +69,8 @@ fun SceneStageSurface(
     showRigOverlay: Boolean = false,
     selectedCharacterId: String? = null,
     showOnionSkin: Boolean = false,
-    activeCelIndex: Int = 0
+    activeCelIndex: Int = 0,
+    showSafeZoneGuide: Boolean = false
 ) {
     Canvas(modifier = modifier) {
         drawIntoCanvas { canvas ->
@@ -88,7 +89,8 @@ fun SceneStageSurface(
                 showRigOverlay = showRigOverlay,
                 selectedCharacterId = selectedCharacterId,
                 showOnionSkin = showOnionSkin,
-                activeCelIndex = activeCelIndex
+                activeCelIndex = activeCelIndex,
+                showSafeZoneGuide = showSafeZoneGuide
             )
         }
     }

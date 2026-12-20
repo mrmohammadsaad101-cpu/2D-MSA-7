@@ -120,6 +120,10 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
     val toast by vm.toastMessage.collectAsStateWithLifecycle()
     val bgBitmaps by vm.bgBitmaps.collectAsStateWithLifecycle()
     val charBitmaps by vm.charBitmaps.collectAsStateWithLifecycle()
+    val previewTtsEnabled by vm.previewTtsEnabled.collectAsStateWithLifecycle()
+    val favExpressionIds by vm.favoriteExpressionIds.collectAsStateWithLifecycle()
+    val favActionIds by vm.favoriteActionIds.collectAsStateWithLifecycle()
+    val castKits by vm.castKits.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(toast) {
@@ -201,6 +205,8 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onAssembleScriptScene = vm::assembleScriptIntoProjectScene,
                                         onAiAnalyzeScript = vm::runAiScriptAnalysis,
                                         onExportArchiveJson = vm::exportArchiveJson,
+                                        onRenameProject = vm::renameProject,
+                                        onImportArchiveJson = vm::importProjectArchiveJson,
                                         onNavigate = vm::navigate,
                                         onToggleDarkMode = vm::setDarkMode,
                                         onToggleArabic = vm::setArabicRtl,
@@ -219,7 +225,14 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onAddToStage = { id ->
                                             vm.addCharacterToStage(id)
                                             vm.navigate(StudioDestination.STUDIO)
-                                        }
+                                        },
+                                        onDuplicateCharacter = vm::duplicateCharacter,
+                                        onTestCharacterVoice = vm::testCharacterVoice,
+                                        castKits = castKits,
+                                        onSaveAsKit = vm::saveCharacterAsKit,
+                                        onDeleteCustomKit = vm::deleteCustomKit,
+                                        onApplyKit = vm::applyKitToCharacter,
+                                        onSpawnFromKit = vm::spawnCharacterFromKit
                                     )
                                     StudioDestination.ASSETS -> AssetLibraryScreen(
                                         characters = characters,
@@ -258,7 +271,14 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onAddPropToScene = { kind ->
                                             vm.addPropToStage(kind, null)
                                             vm.navigate(StudioDestination.STUDIO)
-                                        }
+                                        },
+                                        favoriteExpressionIds = favExpressionIds,
+                                        favoriteActionIds = favActionIds,
+                                        onToggleExpressionFav = vm::toggleExpressionFavorite,
+                                        onToggleActionFav = vm::toggleActionFavorite,
+                                        onDeleteCustomExpression = vm::deleteCustomExpression,
+                                        onDeleteCustomAction = vm::deleteCustomAction,
+                                        onDeleteBackground = vm::deleteBackground
                                     )
                                     StudioDestination.STUDIO -> AnimationStudioScreen(
                                         scene = activeScene,
@@ -324,7 +344,25 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         onDismissAi = vm::clearAiState,
                                         onStartRecord = vm::startVoiceRecording,
                                         onStopRecord = vm::stopVoiceRecording,
-                                        onPlayAudioClip = { path -> vm.audioEngine.playClip(path) }
+                                        onPlayAudioClip = { path -> vm.audioEngine.playClip(path) },
+                                        previewTtsEnabled = previewTtsEnabled,
+                                        onTogglePreviewTts = vm::togglePreviewTts,
+                                        onImportVoice = vm::importVoiceClip,
+                                        onPreviewDialogueTts = vm::previewDialogueTts,
+                                        onBakeDialogueTts = vm::bakeDialogueToAudioClip,
+                                        onDeleteAudioClip = vm::deleteAudioClip,
+                                        onUpdateAudioClip = vm::updateAudioClip,
+                                        onAddBackground = { bg, uri ->
+                                            vm.addBackground(bg)
+                                            if (uri != null) vm.cacheImportedBitmap(bg.id, uri, isBackground = true)
+                                        },
+                                        onRemoveCharFromStage = vm::removeCharacterFromStage,
+                                        onReorderCharZ = vm::reorderCharacterZ,
+                                        onUpdateCelExposure = vm::updateCelExposure,
+                                        onUpdateCelLayerOpacity = vm::updateCelLayerOpacity,
+                                        onDeleteCelLayer = vm::deleteCelLayer,
+                                        onAutoCutCamera = vm::applyAutoCutCamera,
+                                        onAddProceduralSfx = vm::addProceduralSfx
                                     )
                                     StudioDestination.EXPORT -> ExportScreen(
                                         project = projects.firstOrNull { it.id == selectedProjectId } ?: projects.firstOrNull(),
@@ -333,6 +371,7 @@ fun Msa7App(vm: StudioViewModel = viewModel()) {
                                         exports = exports,
                                         exportState = exportState,
                                         onStartExport = vm::startMp4Export,
+                                        onStartWavExport = vm::startWavAudioExport,
                                         onSetSceneTransition = vm::setSceneTransition,
                                         onMoveSceneOrder = vm::moveSceneOrder,
                                         onDismissState = vm::clearExportState

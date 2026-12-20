@@ -1,5 +1,7 @@
 package com.example.msa7.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +29,9 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HelpOutline
@@ -63,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -100,6 +105,8 @@ fun HomeScreen(
     onAssembleScriptScene: (String, String, String) -> Unit = { _, _, _ -> },
     onAiAnalyzeScript: (String, ScriptProcessMode, (String) -> Unit) -> Unit,
     onExportArchiveJson: (ProjectModel) -> String,
+    onRenameProject: (ProjectModel, String) -> Unit = { _, _ -> },
+    onImportArchiveJson: (String) -> Unit = {},
     onNavigate: (StudioDestination) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleArabic: (Boolean) -> Unit,
@@ -109,17 +116,25 @@ fun HomeScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFolder by remember { mutableStateOf("All") }
+    var sortMode by remember { mutableStateOf("Recent") }
     var showNewDialog by remember { mutableStateOf(false) }
+    var showImportArchiveDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var scriptProject by remember { mutableStateOf<ProjectModel?>(null) }
+    var renamingProject by remember { mutableStateOf<ProjectModel?>(null) }
     var archivePreview by remember { mutableStateOf<String?>(null) }
 
     val folders = remember(projects) { listOf("All") + projects.map { it.folder }.distinct().sorted() }
-    val filtered = remember(projects, searchQuery, selectedFolder) {
-        projects.filter { p ->
+    val filtered = remember(projects, searchQuery, selectedFolder, sortMode) {
+        val base = projects.filter { p ->
             (selectedFolder == "All" || p.folder == selectedFolder) &&
                 (searchQuery.isBlank() || p.title.contains(searchQuery, true) || p.description.contains(searchQuery, true))
+        }
+        when (sortMode) {
+            "Title" -> base.sortedBy { it.title.lowercase() }
+            "FPS" -> base.sortedByDescending { it.fps }
+            else -> base.sortedByDescending { it.updatedAt }
         }
     }
 
@@ -269,6 +284,12 @@ fun HomeScreen(
                         )
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sort:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("Recent", "Title", "FPS").forEach { sm ->
+                        FilterChip(selected = sortMode == sm, onClick = { sortMode = sm }, label = { Text(sm) })
+                    }
+                }
             }
         }
 
@@ -279,8 +300,12 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Projects & Episodes", style = MaterialTheme.typography.titleLarge)
-                Text("${filtered.size} total", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Projects (${filtered.size})", style = MaterialTheme.typography.titleLarge)
+                OutlinedButton(onClick = { showImportArchiveDialog = true }) {
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Import JSON")
+                }
             }
         }
 
@@ -313,6 +338,9 @@ fun HomeScreen(
                             }
                         }
                         Row {
+                            IconButton(onClick = { renamingProject = proj }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Rename Project")
+                            }
                             IconButton(onClick = { scriptProject = proj }) {
                                 Icon(Icons.Rounded.Description, contentDescription = "Script Studio")
                             }
@@ -391,10 +419,65 @@ fun HomeScreen(
         )
     }
 
-    // Script Studio Dialog (Modes A / B / C with real Gemini AI!)
+    // Rename Project Dialog
+    renamingProject?.let { proj ->
+        var newTitle by remember(proj.id) { mutableStateOf(proj.title) }
+        AlertDialog(
+            onDismissRequest = { renamingProject = null },
+            title = { Text("Rename Series") },
+            text = {
+                OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = {
+                Button(enabled = newTitle.isNotBlank(), onClick = {
+                    onRenameProject(proj, newTitle)
+                    renamingProject = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renamingProject = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Import Editable JSON Archive Dialog
+    if (showImportArchiveDialog) {
+        var jsonText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showImportArchiveDialog = false },
+            title = { Text("Import Project Archive (JSON)") },
+            text = {
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = { jsonText = it },
+                    placeholder = { Text("Paste 2D_MSA_7_ARCHIVE JSON here…") },
+                    minLines = 5,
+                    maxLines = 9,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(enabled = jsonText.isNotBlank(), onClick = {
+                    onImportArchiveJson(jsonText)
+                    showImportArchiveDialog = false
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { showImportArchiveDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Script Studio Dialog (Modes A / B / C with real Gemini AI + TXT File Import!)
     scriptProject?.let { proj ->
+        val ctx = LocalContext.current
         var text by remember(proj.id) { mutableStateOf(proj.screenplay) }
         var mode by remember { mutableStateOf(ScriptProcessMode.IMPROVE) }
+        val txtPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()?.let { content ->
+                    if (content.isNotBlank()) text = content.take(8000)
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { scriptProject = null },
             title = { Text("Script Studio — ${proj.title}") },
@@ -405,6 +488,11 @@ fun HomeScreen(
                         items(ScriptProcessMode.entries) { m ->
                             FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
                         }
+                    }
+                    OutlinedButton(onClick = { txtPicker.launch(arrayOf("text/plain")) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import Script (.TXT)")
                     }
                     Text(mode.description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(

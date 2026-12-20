@@ -94,6 +94,13 @@ object JsonCodec {
 
     fun scenePayloadToJson(scene: SceneModel): String = JSONObject().apply {
         put("transition", scene.transition.name)
+        put("parallax", scene.parallaxDepth.toDouble())
+        put("duck", scene.autoDuckMusic)
+        put("capStyle", scene.captionConfig.style.name)
+        put("capPos", scene.captionConfig.position.name)
+        put("capScale", scene.captionConfig.fontScale.toDouble())
+        put("capAccent", scene.captionConfig.accentColorHex)
+        put("safeZone", scene.safeZoneGuide.name)
         put("camera", JSONObject().apply {
             put("zoom", scene.camera.zoom.toDouble())
             put("panX", scene.camera.panX.toDouble())
@@ -137,6 +144,9 @@ object JsonCodec {
                     put("sp", cl.speed.toDouble()); put("in", cl.intensity.toDouble())
                     put("fr", cl.facingRight); put("rev", cl.reversed)
                     put("ease", cl.easing.name); put("bl", cl.blendInMs)
+                    put("ant", cl.anticipation.toDouble())
+                    put("ovs", cl.overshoot.toDouble())
+                    put("sq", cl.squashStretch.toDouble())
                 })
             }
         })
@@ -166,6 +176,7 @@ object JsonCodec {
                     put("id", a.id); put("lbl", a.label); put("fp", a.filePath)
                     a.characterId?.let { put("cid", it) }
                     put("s", a.startMs); put("dur", a.durationMs); put("vol", a.volume.toDouble())
+                    put("kind", a.kind.name)
                     put("wf", JSONArray().apply { a.waveform.forEach { put(it.toDouble()) } })
                 })
             }
@@ -207,6 +218,15 @@ object JsonCodec {
     fun applyScenePayload(base: SceneModel, raw: String): SceneModel = runCatching {
         val o = JSONObject(raw)
         val transition = runCatching { SceneTransition.valueOf(o.optString("transition", "CROSS_DISSOLVE")) }.getOrDefault(SceneTransition.CROSS_DISSOLVE)
+        val parallax = o.optDouble("parallax", 0.55).toFloat().coerceIn(0f, 1f)
+        val autoDuck = o.optBoolean("duck", true)
+        val captionConfig = CaptionConfig(
+            style = runCatching { CaptionStyle.valueOf(o.optString("capStyle", "CLASSIC_BOX")) }.getOrDefault(CaptionStyle.CLASSIC_BOX),
+            position = runCatching { CaptionPosition.valueOf(o.optString("capPos", "BOTTOM")) }.getOrDefault(CaptionPosition.BOTTOM),
+            fontScale = o.optDouble("capScale", 1.0).toFloat().coerceIn(0.65f, 1.65f),
+            accentColorHex = o.optLong("capAccent", 0xFFFF9F43)
+        )
+        val safeZone = runCatching { SafeZoneGuide.valueOf(o.optString("safeZone", "NONE")) }.getOrDefault(SafeZoneGuide.NONE)
         val camObj = o.optJSONObject("camera")
         val camera = if (camObj != null) CameraState(
             zoom = camObj.optDouble("zoom", 1.0).toFloat(),
@@ -274,7 +294,10 @@ object JsonCodec {
                     facingRight = cl.optBoolean("fr", true),
                     reversed = cl.optBoolean("rev", false),
                     easing = runCatching { EasingCurve.valueOf(cl.optString("ease", "EASE_IN_OUT")) }.getOrDefault(EasingCurve.EASE_IN_OUT),
-                    blendInMs = cl.optLong("bl", 220L)
+                    blendInMs = cl.optLong("bl", 220L),
+                    anticipation = cl.optDouble("ant", 0.0).toFloat().coerceIn(0f, 1f),
+                    overshoot = cl.optDouble("ovs", 0.0).toFloat().coerceIn(0f, 1f),
+                    squashStretch = cl.optDouble("sq", 0.0).toFloat().coerceIn(0f, 1f)
                 ))
             }
         }
@@ -330,6 +353,7 @@ object JsonCodec {
                     startMs = a.optLong("s", 0L),
                     durationMs = a.optLong("dur", 2000L),
                     volume = a.optDouble("vol", 1.0).toFloat(),
+                    kind = runCatching { AudioTrackKind.valueOf(a.optString("kind", "VOICE")) }.getOrDefault(AudioTrackKind.VOICE),
                     waveform = wf
                 ))
             }
@@ -384,6 +408,10 @@ object JsonCodec {
 
         base.copy(
             transition = transition,
+            parallaxDepth = parallax,
+            autoDuckMusic = autoDuck,
+            captionConfig = captionConfig,
+            safeZoneGuide = safeZone,
             camera = camera,
             cameraKeyframes = camKeys,
             characters = chars,

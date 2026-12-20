@@ -31,16 +31,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -102,7 +105,14 @@ fun AssetLibraryScreen(
     onApplyActionToScene: (String, String) -> Unit,
     onSelectBackgroundForScene: (String) -> Unit,
     onAddBackground: (BackgroundAsset, Uri?) -> Unit,
-    onAddPropToScene: (PropKind) -> Unit
+    onAddPropToScene: (PropKind) -> Unit,
+    favoriteExpressionIds: Set<String> = emptySet(),
+    favoriteActionIds: Set<String> = emptySet(),
+    onToggleExpressionFav: (String) -> Unit = {},
+    onToggleActionFav: (String) -> Unit = {},
+    onDeleteCustomExpression: (String) -> Unit = {},
+    onDeleteCustomAction: (String) -> Unit = {},
+    onDeleteBackground: (String) -> Unit = {}
 ) {
     var tabIndex by remember { mutableIntStateOf(0) }
     val previewChar = characters.firstOrNull() ?: CharacterModel(name = "Demo")
@@ -135,6 +145,9 @@ fun AssetLibraryScreen(
             0 -> ExpressionsTab(
                 previewChar = previewChar,
                 expressions = expressions,
+                favoriteIds = favoriteExpressionIds,
+                onToggleFav = onToggleExpressionFav,
+                onDeleteCustom = onDeleteCustomExpression,
                 onSaveCustom = onSaveCustomExpression,
                 onAiGenerate = onAiGenerateExpression,
                 onApplyToScene = onApplyExpressionToScene
@@ -142,6 +155,9 @@ fun AssetLibraryScreen(
             1 -> ActionsTab(
                 previewChar = previewChar,
                 actions = actions,
+                favoriteIds = favoriteActionIds,
+                onToggleFav = onToggleActionFav,
+                onDeleteCustom = onDeleteCustomAction,
                 onSaveCustom = onSaveCustomAction,
                 onApplyToScene = onApplyActionToScene
             )
@@ -150,6 +166,7 @@ fun AssetLibraryScreen(
                 bgBitmaps = bgBitmaps,
                 onSelectBg = onSelectBackgroundForScene,
                 onAddBackground = onAddBackground,
+                onDeleteBackground = onDeleteBackground,
                 onAddProp = onAddPropToScene
             )
         }
@@ -160,11 +177,15 @@ fun AssetLibraryScreen(
 private fun ExpressionsTab(
     previewChar: CharacterModel,
     expressions: List<FacialExpressionPreset>,
+    favoriteIds: Set<String>,
+    onToggleFav: (String) -> Unit,
+    onDeleteCustom: (String) -> Unit,
     onSaveCustom: (FacialExpressionPreset) -> Unit,
     onAiGenerate: (String, (FacialExpressionPreset) -> Unit) -> Unit,
     onApplyToScene: (String) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
+    var favOnly by remember { mutableStateOf(false) }
     var selectedCat by remember { mutableStateOf<ExpressionCategory?>(null) }
     var activePreset by remember { mutableStateOf(expressions.firstOrNull() ?: ExpressionLibrary.builtIn.first()) }
     var editableParams by remember(activePreset.id) { mutableStateOf(activePreset.params) }
@@ -172,9 +193,10 @@ private fun ExpressionsTab(
     var showAiDialog by remember { mutableStateOf(false) }
     var customName by remember { mutableStateOf("") }
 
-    val filtered = remember(expressions, search, selectedCat) {
+    val filtered = remember(expressions, search, selectedCat, favOnly, favoriteIds) {
         expressions.filter {
-            (selectedCat == null || it.category == selectedCat) &&
+            (!favOnly || it.isFavorite || it.id in favoriteIds) &&
+                (selectedCat == null || it.category == selectedCat) &&
                 (search.isBlank() || it.name.contains(search, true))
         }
     }
@@ -208,7 +230,23 @@ private fun ExpressionsTab(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(activePreset.name, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(activePreset.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.weight(1f))
+                            Row {
+                                IconButton(onClick = { onToggleFav(activePreset.id) }) {
+                                    val isFav = activePreset.isFavorite || activePreset.id in favoriteIds
+                                    Icon(Icons.Rounded.Star, contentDescription = "Favorite Expression", tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (activePreset.isCustom) {
+                                    IconButton(onClick = {
+                                        onDeleteCustom(activePreset.id)
+                                        activePreset = ExpressionLibrary.builtIn.first()
+                                    }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Expression", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
                         Text(
                             "${activePreset.category.label} • ${editableParams.mouthShape.label}",
                             style = MaterialTheme.typography.labelMedium,
@@ -323,6 +361,9 @@ private fun ExpressionsTab(
             Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
+                    FilterChip(selected = favOnly, onClick = { favOnly = !favOnly }, label = { Text("Favs") }, leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(14.dp)) })
+                }
+                item {
                     FilterChip(selected = selectedCat == null, onClick = { selectedCat = null }, label = { Text("All (${expressions.size})") })
                 }
                 items(ExpressionCategory.entries) { cat ->
@@ -406,10 +447,14 @@ private fun ExpressionsTab(
 private fun ActionsTab(
     previewChar: CharacterModel,
     actions: List<ActionPreset>,
+    favoriteIds: Set<String>,
+    onToggleFav: (String) -> Unit,
+    onDeleteCustom: (String) -> Unit,
     onSaveCustom: (ActionPreset) -> Unit,
     onApplyToScene: (String, String) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
+    var favOnly by remember { mutableStateOf(false) }
     var selectedCat by remember { mutableStateOf<ActionCategory?>(null) }
     var activeAction by remember { mutableStateOf(actions.firstOrNull() ?: ActionLibrary.builtIn.first()) }
     var speedOverride by remember { mutableStateOf(1.0f) }
@@ -426,9 +471,10 @@ private fun ActionsTab(
         }
     }
 
-    val filtered = remember(actions, search, selectedCat) {
+    val filtered = remember(actions, search, selectedCat, favOnly, favoriteIds) {
         actions.filter {
-            (selectedCat == null || it.category == selectedCat) &&
+            (!favOnly || it.isFavorite || it.id in favoriteIds) &&
+                (selectedCat == null || it.category == selectedCat) &&
                 (search.isBlank() || it.name.contains(search, true))
         }
     }
@@ -526,6 +572,9 @@ private fun ActionsTab(
             Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
+                    FilterChip(selected = favOnly, onClick = { favOnly = !favOnly }, label = { Text("Favs") }, leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(14.dp)) })
+                }
+                item {
                     FilterChip(selected = selectedCat == null, onClick = { selectedCat = null }, label = { Text("All (${actions.size})") })
                 }
                 items(ActionCategory.entries) { cat ->
@@ -536,6 +585,7 @@ private fun ActionsTab(
 
         items(filtered, key = { it.id }) { act ->
             val isSel = act.id == activeAction.id
+            val isFav = act.isFavorite || act.id in favoriteIds
             Surface(
                 color = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(12.dp),
@@ -558,8 +608,18 @@ private fun ActionsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(onClick = { onApplyToScene(act.id, act.suggestedExpressionId) }) {
-                        Text("Use")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onToggleFav(act.id) }) {
+                            Icon(Icons.Rounded.Star, contentDescription = "Favorite Action", tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (act.isCustom) {
+                            IconButton(onClick = { onDeleteCustom(act.id) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Action", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        OutlinedButton(onClick = { onApplyToScene(act.id, act.suggestedExpressionId) }) {
+                            Text("Use")
+                        }
                     }
                 }
             }
@@ -573,8 +633,14 @@ private fun BackgroundsAndPropsTab(
     bgBitmaps: Map<String, Bitmap>,
     onSelectBg: (String) -> Unit,
     onAddBackground: (BackgroundAsset, Uri?) -> Unit,
+    onDeleteBackground: (String) -> Unit,
     onAddProp: (PropKind) -> Unit
 ) {
+    var selectedBgCat by remember { mutableStateOf("All") }
+    val bgCats = remember(backgrounds) { listOf("All") + backgrounds.map { it.category }.distinct() }
+    val filteredBgs = remember(backgrounds, selectedBgCat) {
+        backgrounds.filter { selectedBgCat == "All" || it.category == selectedBgCat }
+    }
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val id = "bg_imp_${System.currentTimeMillis() % 100000}"
@@ -589,13 +655,23 @@ private fun BackgroundsAndPropsTab(
     ) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Background Library (${backgrounds.size})", style = MaterialTheme.typography.titleLarge)
+                Text("Background Library (${filteredBgs.size})", style = MaterialTheme.typography.titleLarge)
                 OutlinedButton(onClick = {
                     bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Import BG")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(bgCats) { cat ->
+                    FilterChip(
+                        selected = selectedBgCat == cat,
+                        onClick = { selectedBgCat = cat },
+                        label = { Text(cat) }
+                    )
                 }
             }
         }
@@ -607,13 +683,18 @@ private fun BackgroundsAndPropsTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.height(340.dp)
             ) {
-                items(backgrounds, key = { it.id }) { bg ->
+                items(filteredBgs, key = { it.id }) { bg ->
                     val bmp = bgBitmaps[bg.id]
+                    val isChroma = bg.category.equals("Chroma", ignoreCase = true)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .height(110.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                            .border(
+                                width = if (isChroma) 2.dp else 1.dp,
+                                color = if (isChroma) Color(0xFF00E676) else MaterialTheme.colorScheme.outline,
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .clickable { onSelectBg(bg.id) }
                     ) {
                         Box(Modifier.fillMaxSize()) {
@@ -625,6 +706,23 @@ private fun BackgroundsAndPropsTab(
                                         Brush.verticalGradient(listOf(Color(bg.topColorHex), Color(bg.bottomColorHex)))
                                     )
                                 )
+                            }
+                            if (isChroma) {
+                                Surface(
+                                    color = Color(0xCC000000),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                                ) {
+                                    Text("CHROMA KEY", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                            }
+                            if (bg.category == "Imported") {
+                                IconButton(
+                                    onClick = { onDeleteBackground(bg.id) },
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Background", tint = Color.White)
+                                }
                             }
                             Box(
                                 Modifier.align(Alignment.BottomStart).fillMaxWidth()

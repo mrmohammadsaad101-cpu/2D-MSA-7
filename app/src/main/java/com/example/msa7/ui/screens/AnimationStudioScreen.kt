@@ -3,9 +3,12 @@ package com.example.msa7.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,13 +34,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Stop
@@ -45,6 +53,7 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,28 +83,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.msa7.actions.ActionLibrary
 import com.example.msa7.animation.AnimationMath
 import com.example.msa7.animation.ContinuityIssue
+import com.example.msa7.audio.BuiltInSfx
 import com.example.msa7.core.ActionPreset
 import com.example.msa7.core.AiDirectorMode
 import com.example.msa7.core.AiSceneDirective
+import com.example.msa7.core.AudioClip
+import com.example.msa7.core.AudioTrackKind
 import com.example.msa7.core.BackgroundAsset
 import com.example.msa7.core.BonePose
+import com.example.msa7.core.CaptionPosition
+import com.example.msa7.core.CaptionStyle
 import com.example.msa7.core.CharacterModel
 import com.example.msa7.core.CharacterTimelineClip
+import com.example.msa7.core.DialogueLine
 import com.example.msa7.core.DrawingStroke
 import com.example.msa7.core.DrawingTool
 import com.example.msa7.core.EasingCurve
 import com.example.msa7.core.FacialExpressionPreset
 import com.example.msa7.core.LightingPreset
 import com.example.msa7.core.PropKind
+import com.example.msa7.core.SafeZoneGuide
 import com.example.msa7.core.SceneModel
 import com.example.msa7.core.SceneProp
 import com.example.msa7.core.StrokePoint
@@ -188,7 +207,22 @@ fun AnimationStudioScreen(
     onDismissAi: () -> Unit,
     onStartRecord: () -> Unit,
     onStopRecord: (String?) -> Unit,
-    onPlayAudioClip: (String) -> Unit
+    onPlayAudioClip: (String) -> Unit,
+    previewTtsEnabled: Boolean = true,
+    onTogglePreviewTts: (Boolean) -> Unit = {},
+    onImportVoice: (Uri, String?) -> Unit = { _, _ -> },
+    onPreviewDialogueTts: (DialogueLine) -> Unit = {},
+    onBakeDialogueTts: (DialogueLine) -> Unit = {},
+    onDeleteAudioClip: (String) -> Unit = {},
+    onUpdateAudioClip: (String, (AudioClip) -> AudioClip) -> Unit = { _, _ -> },
+    onAddBackground: (BackgroundAsset, Uri?) -> Unit = { _, _ -> },
+    onRemoveCharFromStage: (String) -> Unit = {},
+    onReorderCharZ: (String, Int) -> Unit = { _, _ -> },
+    onUpdateCelExposure: (Int) -> Unit = {},
+    onUpdateCelLayerOpacity: (Int, Float) -> Unit = { _, _ -> },
+    onDeleteCelLayer: (Int) -> Unit = {},
+    onAutoCutCamera: () -> Unit = {},
+    onAddProceduralSfx: (BuiltInSfx) -> Unit = {}
 ) {
     if (scene == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -220,6 +254,22 @@ fun AnimationStudioScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onStartRecord()
+    }
+    val voiceImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportVoice(uri, scene.characters.firstOrNull { it.characterId == selectedCharId }?.characterId ?: scene.characters.firstOrNull()?.characterId)
+        }
+    }
+    val bgImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val id = "bg_imp_${System.currentTimeMillis() % 100000}"
+            onAddBackground(BackgroundAsset(id = id, name = "Custom BG", importedUri = uri.toString(), category = "Imported"), uri)
+            onMutateScene(true, "Background") { s -> s.copy(backgroundId = id) }
+        }
     }
 
     val activeBg = backgrounds.firstOrNull { it.id == scene.backgroundId }
@@ -458,6 +508,7 @@ fun AnimationStudioScreen(
                 selectedCharacterId = selectedInst?.characterId,
                 showOnionSkin = onionSkin && activeTool == StudioToolTab.DRAW,
                 activeCelIndex = activeCelIndex,
+                showSafeZoneGuide = true,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -578,6 +629,140 @@ fun AnimationStudioScreen(
                                 OutlinedButton(onClick = { onAddCharacterToStage(avail.id) }) { Text("+ ${avail.name}") }
                             }
                         }
+                        selectedInst?.let { inst ->
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    LabeledSlider(
+                                        "Character Scale",
+                                        inst.scale,
+                                        0.45f..1.8f,
+                                        { sc ->
+                                            onMutateScene(false, "Scale") { s ->
+                                                s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(scale = sc) else it })
+                                            }
+                                        },
+                                        "${(inst.scale * 100).toInt()}%"
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(onClick = {
+                                            onMutateScene(true, "Flip Facing") { s ->
+                                                s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(facingRight = !it.facingRight) else it })
+                                            }
+                                        }) {
+                                            Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (inst.facingRight) "Right" else "Left")
+                                        }
+                                        IconButton(onClick = { onReorderCharZ(inst.characterId, 1) }) {
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Bring Forward")
+                                        }
+                                        IconButton(onClick = { onReorderCharZ(inst.characterId, -1) }) {
+                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Send Backward")
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        IconButton(onClick = { onRemoveCharFromStage(inst.characterId) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove from Stage", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Prominent In-Studio Background Picker (Green Screen, Blue Screen, Presets, Import!)
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Background & Chroma Key", style = MaterialTheme.typography.labelMedium)
+                            OutlinedButton(
+                                onClick = { bgImportLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.testTag("studio_import_bg_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import BG")
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(backgrounds, key = { it.id }) { bg ->
+                                val isSel = scene.backgroundId == bg.id
+                                val isChroma = bg.category.equals("Chroma", ignoreCase = true)
+                                val bmp = bgBitmaps[bg.id]
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .width(108.dp)
+                                        .height(66.dp)
+                                        .border(
+                                            width = if (isSel) 2.5.dp else 1.dp,
+                                            color = if (isSel) MaterialTheme.colorScheme.primary else if (isChroma) Color(0xFF00E676) else MaterialTheme.colorScheme.outline,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            onMutateScene(true, "Background") { s -> s.copy(backgroundId = bg.id) }
+                                        }
+                                        .testTag("bg_pick_${bg.id}")
+                                ) {
+                                    Box(Modifier.fillMaxSize()) {
+                                        if (bmp != null) {
+                                            Image(bitmap = bmp.asImageBitmap(), contentDescription = bg.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        } else {
+                                            Box(
+                                                Modifier.fillMaxSize().background(
+                                                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(bg.topColorHex), Color(bg.bottomColorHex)))
+                                                )
+                                            )
+                                        }
+                                        if (isChroma) {
+                                            Surface(
+                                                color = Color(0xCC000000),
+                                                shape = RoundedCornerShape(4.dp),
+                                                modifier = Modifier.align(Alignment.TopStart).padding(3.dp)
+                                            ) {
+                                                Text("CHROMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80), modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA000000)).padding(horizontal = 5.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(bg.name, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LabeledSlider(
+                            label = "Multiplane Parallax Depth",
+                            value = scene.parallaxDepth,
+                            valueRange = 0f..1f,
+                            onValueChange = { d -> onMutateScene(false, "Parallax") { s -> s.copy(parallaxDepth = d) } },
+                            displayText = if (activeBg?.category?.equals("Chroma", true) == true) "Off (Chroma)" else "${(scene.parallaxDepth * 100).toInt()}%"
+                        )
+                    }
+                    // Scene Duration & FPS Controls
+                    item {
+                        Text("Scene Timing", style = MaterialTheme.typography.labelMedium)
+                        LabeledSlider(
+                            "Duration",
+                            (scene.durationMs / 1000f),
+                            4f..60f,
+                            { sec -> onMutateScene(false, "Duration") { s -> s.copy(durationMs = (sec * 1000L).toLong()) } },
+                            "${"%.0f".format(scene.durationMs / 1000f)}s"
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(12, 24, 25, 30, 60)) { f ->
+                                FilterChip(
+                                    selected = scene.fps == f,
+                                    onClick = { onMutateScene(true, "FPS") { s -> s.copy(fps = f) } },
+                                    label = { Text("$f FPS") }
+                                )
+                            }
+                        }
                     }
                     item {
                         Text("Quick Interactions (2-Character Engine)", style = MaterialTheme.typography.labelMedium)
@@ -590,16 +775,26 @@ fun AnimationStudioScreen(
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Camera Rig & Keyframes (${scene.cameraKeyframes.size})", style = MaterialTheme.typography.labelMedium)
-                            OutlinedButton(
-                                onClick = {
-                                    onAddCameraKey(scene.camera.shotLabel, scene.camera.zoom, scene.camera.panX, scene.camera.panY, scene.camera.shakeIntensity, EasingCurve.EASE_IN_OUT)
-                                },
-                                modifier = Modifier.testTag("add_camera_key_button")
-                            ) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("+ Keyframe")
+                            Text("Camera Rig (${scene.cameraKeyframes.size})", style = MaterialTheme.typography.labelMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = onAutoCutCamera,
+                                    modifier = Modifier.testTag("auto_cut_camera_button")
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Auto-Cut")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onAddCameraKey(scene.camera.shotLabel, scene.camera.zoom, scene.camera.panX, scene.camera.panY, scene.camera.shakeIntensity, EasingCurve.EASE_IN_OUT)
+                                    },
+                                    modifier = Modifier.testTag("add_camera_key_button")
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("+ Key")
+                                }
                             }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -662,6 +857,67 @@ fun AnimationStudioScreen(
                                     onClick = { onMutateScene(true, "Weather FX") { s -> s.copy(weatherFx = fx) } },
                                     label = { Text(fx.label) }
                                 )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        // Auto-Caption Styles & Safe-Zone Framing Guides
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Auto-Caption Style & Position", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(CaptionStyle.entries) { st ->
+                                        FilterChip(
+                                            selected = scene.captionConfig.style == st,
+                                            onClick = { onMutateScene(true, "Caption Style") { s -> s.copy(captionConfig = s.captionConfig.copy(style = st)) } },
+                                            label = { Text(st.label) }
+                                        )
+                                    }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(CaptionPosition.entries) { pos ->
+                                        FilterChip(
+                                            selected = scene.captionConfig.position == pos,
+                                            onClick = { onMutateScene(true, "Caption Pos") { s -> s.copy(captionConfig = s.captionConfig.copy(position = pos)) } },
+                                            label = { Text(pos.label) }
+                                        )
+                                    }
+                                }
+                                LabeledSlider(
+                                    "Caption Scale",
+                                    scene.captionConfig.fontScale,
+                                    0.75f..1.5f,
+                                    { sc -> onMutateScene(false, "Caption Scale") { s -> s.copy(captionConfig = s.captionConfig.copy(fontScale = sc)) } },
+                                    "${(scene.captionConfig.fontScale * 100).toInt()}%"
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Accent", style = MaterialTheme.typography.labelSmall)
+                                    listOf(0xFFFACC15L, 0xFF22D3EEL, 0xFFFF9F43L, 0xFF34D399L, 0xFFF43F5EL, 0xFFFFFFFFL).forEach { col ->
+                                        val isSel = scene.captionConfig.accentColorHex == col
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(col))
+                                                .border(if (isSel) 2.5.dp else 1.dp, if (isSel) Color.White else Color.Gray, CircleShape)
+                                                .clickable { onMutateScene(true, "Caption Color") { s -> s.copy(captionConfig = s.captionConfig.copy(accentColorHex = col)) } }
+                                        )
+                                    }
+                                }
+                                Text("Preview Safe-Zone Guide (Never Exported)", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(SafeZoneGuide.entries) { gz ->
+                                        FilterChip(
+                                            selected = scene.safeZoneGuide == gz,
+                                            onClick = { onMutateScene(false, "Safe Zone") { s -> s.copy(safeZoneGuide = gz) } },
+                                            label = { Text(gz.label) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -804,21 +1060,39 @@ fun AnimationStudioScreen(
                             item { OutlinedButton(onClick = { onAddCel(true) }) { Text("Duplicate") } }
                             item { IconButton(onClick = onDeleteCel) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Frame") } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onPopStroke(activeLayerIdx) }) { Text("Undo Stroke") }
-                            OutlinedButton(onClick = { onClearLayer(activeLayerIdx) }) { Text("Clear Layer") }
-                            OutlinedButton(onClick = { onAddLayer("FX Layer") }) {
-                                Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("+ Layer")
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { onUpdateCelExposure(-1) }) { Text("Hold -") }
+                            OutlinedButton(onClick = { onUpdateCelExposure(1) }) { Text("Hold +") }
+                            OutlinedButton(onClick = { onPopStroke(activeLayerIdx) }) { Text("Undo") }
+                            OutlinedButton(onClick = { onClearLayer(activeLayerIdx) }) { Text("Clear") }
+                        }
+                        OutlinedButton(onClick = { onAddLayer("FX Layer") }) {
+                            Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+ Layer")
                         }
                         val curFrame = scene.celFrames.getOrNull(activeCelIndex)
                         curFrame?.layers?.forEachIndexed { idx, l ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                FilterChip(selected = idx == activeLayerIdx, onClick = { activeLayerIdx = idx }, label = { Text("${l.name} (${l.strokes.size})") })
-                                IconButton(onClick = { onToggleLayerVis(idx) }) {
-                                    Icon(if (l.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Toggle Layer")
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        FilterChip(selected = idx == activeLayerIdx, onClick = { activeLayerIdx = idx }, label = { Text("${l.name} (${l.strokes.size})") })
+                                        Row {
+                                            IconButton(onClick = { onToggleLayerVis(idx) }) {
+                                                Icon(if (l.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Toggle Layer")
+                                            }
+                                            if (curFrame.layers.size > 1) {
+                                                IconButton(onClick = { onDeleteCelLayer(idx) }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Layer", tint = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    LabeledSlider("Opacity", l.opacity, 0.05f..1.0f, { op -> onUpdateCelLayerOpacity(idx, op) }, "${(l.opacity * 100).toInt()}%")
                                 }
                             }
                         }
@@ -887,13 +1161,23 @@ fun AnimationStudioScreen(
 
                 StudioToolTab.AUDIO -> {
                     item {
-                        // Dialogue CRUD with auto EN/AR phoneme-to-viseme lip-sync
-                        Text("Bilingual Dialogue & Lip-Sync (EN / AR)", style = MaterialTheme.typography.titleMedium)
+                        // Dialogue CRUD + Auto TTS Live Preview & Bake-to-Clip
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Bilingual Dialogue & Lip-Sync", style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("TTS", style = MaterialTheme.typography.labelSmall)
+                                Switch(
+                                    checked = previewTtsEnabled,
+                                    onCheckedChange = onTogglePreviewTts,
+                                    modifier = Modifier.testTag("preview_tts_switch")
+                                )
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = newDialogueText,
                                 onValueChange = { newDialogueText = it },
-                                placeholder = { Text("Type line for ${allCharacters.firstOrNull { it.id == selectedInst?.characterId }?.name ?: "lead"}…") },
+                                placeholder = { Text("Type EN/AR line for ${allCharacters.firstOrNull { it.id == selectedInst?.characterId }?.name ?: "lead"}…") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f).testTag("dialogue_input")
                             )
@@ -915,20 +1199,64 @@ fun AnimationStudioScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { onSeek(dl.startMs) }
                             ) {
-                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("$spk • ${"%.1f".format(dl.startMs / 1000f)}s (${"%.1f".format(dl.durationMs / 1000f)}s)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
-                                        Text(dl.text, style = MaterialTheme.typography.bodyMedium)
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("$spk • ${"%.1f".format(dl.startMs / 1000f)}s (${"%.1f".format(dl.durationMs / 1000f)}s)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
+                                            Text(dl.text, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        IconButton(onClick = { onPreviewDialogueTts(dl) }) {
+                                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "Speak Dialogue (TTS)", tint = MaterialTheme.colorScheme.secondary)
+                                        }
+                                        IconButton(onClick = { onDeleteDialogue(dl.id) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Dialogue", tint = MaterialTheme.colorScheme.error)
+                                        }
                                     }
-                                    IconButton(onClick = { onDeleteDialogue(dl.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Dialogue", tint = MaterialTheme.colorScheme.error)
+                                    OutlinedButton(onClick = { onBakeDialogueTts(dl) }) {
+                                        Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Bake TTS to Voice Track")
                                     }
                                 }
                             }
                         }
 
                         Spacer(Modifier.height(10.dp))
-                        Text("Voice Acting Recorder", style = MaterialTheme.typography.titleMedium)
+                        // Auto-Duck Music + Built-in Procedural Cartoon SFX & Music Bed Synthesizer
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Cartoon SFX & Music Beds", style = MaterialTheme.typography.titleMedium)
+                                Text("Auto-duck music under dialogue in preview & MP4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(
+                                checked = scene.autoDuckMusic,
+                                onCheckedChange = { duck -> onMutateScene(true, "Auto-Duck") { s -> s.copy(autoDuckMusic = duck) } },
+                                modifier = Modifier.testTag("auto_duck_music_switch")
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(BuiltInSfx.entries) { sfx ->
+                                val isMusic = sfx.kind == AudioTrackKind.MUSIC
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onAddProceduralSfx(sfx) },
+                                    label = { Text(if (isMusic) "♪ ${sfx.label}" else sfx.label) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isMusic) Icons.Rounded.GraphicEq else Icons.Rounded.VolumeUp,
+                                            contentDescription = null,
+                                            tint = if (isMusic) Color(0xFFA78BFA) else Color(0xFFFBBF24),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("sfx_add_${sfx.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("Voice Recorder & Import", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(6.dp))
                         if (isRecordingAudio) {
                             LinearProgressIndicator(progress = { recordingLevel.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)))
@@ -943,34 +1271,75 @@ fun AnimationStudioScreen(
                                 Text("Stop Recording & Map Lip-Sync")
                             }
                         } else {
-                            Button(
-                                onClick = {
-                                    val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    if (ok) onStartRecord() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("record_voice_button")
-                            ) {
-                                Icon(Icons.Rounded.Mic, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Record Voice Take")
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        if (ok) onStartRecord() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("record_voice_button")
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Record")
+                                }
+                                OutlinedButton(
+                                    onClick = { voiceImportLauncher.launch(arrayOf("audio/*")) },
+                                    modifier = Modifier.weight(1f).testTag("import_voice_button")
+                                ) {
+                                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Import Voice")
+                                }
                             }
                         }
                         scene.audioClips.forEach { clip ->
+                            val badgeColor = when (clip.kind) {
+                                AudioTrackKind.VOICE -> Color(0xFF34D399)
+                                AudioTrackKind.SFX -> Color(0xFFFBBF24)
+                                AudioTrackKind.MUSIC -> Color(0xFFA78BFA)
+                            }
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                             ) {
-                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                        Spacer(Modifier.width(8.dp))
-                                        Column {
-                                            Text(clip.label, style = MaterialTheme.typography.titleMedium)
-                                            Text("${clip.durationMs}ms • ${clip.waveform.size} waveform samples", style = MaterialTheme.typography.labelSmall)
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = badgeColor)
+                                            Spacer(Modifier.width(8.dp))
+                                            Column {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(clip.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Surface(color = badgeColor.copy(alpha = 0.2f), shape = RoundedCornerShape(5.dp)) {
+                                                        Text(clip.kind.label, style = MaterialTheme.typography.labelSmall, color = badgeColor, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                                    }
+                                                }
+                                                Text("${"%.1f".format(clip.startMs / 1000f)}s • ${"%.1f".format(clip.durationMs / 1000f)}s • ${clip.waveform.size} bars", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        Row {
+                                            OutlinedButton(onClick = { onPlayAudioClip(clip.filePath) }) { Text("Play") }
+                                            IconButton(onClick = { onDeleteAudioClip(clip.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Audio Clip", tint = MaterialTheme.colorScheme.error)
+                                            }
                                         }
                                     }
-                                    OutlinedButton(onClick = { onPlayAudioClip(clip.filePath) }) { Text("Play") }
+                                    LabeledSlider(
+                                        "Volume",
+                                        clip.volume,
+                                        0f..1.5f,
+                                        { v -> onUpdateAudioClip(clip.id) { it.copy(volume = v) } },
+                                        "${(clip.volume * 100).toInt()}%"
+                                    )
+                                    LabeledSlider(
+                                        "Start Offset",
+                                        clip.startMs / 1000f,
+                                        0f..(scene.durationMs / 1000f).coerceAtLeast(1f),
+                                        { sec -> onUpdateAudioClip(clip.id) { it.copy(startMs = (sec * 1000L).toLong()) } },
+                                        "${"%.1f".format(clip.startMs / 1000f)}s"
+                                    )
                                 }
                             }
                         }
