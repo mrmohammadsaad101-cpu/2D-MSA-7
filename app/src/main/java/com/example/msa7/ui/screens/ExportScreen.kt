@@ -80,6 +80,7 @@ fun ExportScreen(
         includeTtsVoices: Boolean
     ) -> Unit,
     onStartWavExport: (title: String, scenesToRender: List<SceneModel>, includeAudio: Boolean, includeTtsVoices: Boolean) -> Unit = { _, _, _, _ -> },
+    onStartPngSequenceExport: (title: String, scene: SceneModel, res: ExportResolution, aspect: AspectRatioOption, fps: Int, transparentKey: Boolean, keyColorHex: Long, includeSubtitles: Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSetSceneTransition: (String, SceneTransition) -> Unit = { _, _ -> },
     onMoveSceneOrder: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onDismissState: () -> Unit
@@ -97,6 +98,8 @@ fun ExportScreen(
     var outroCard by remember { mutableStateOf(true) }
     var includeAudio by remember { mutableStateOf(true) }
     var includeTtsVoices by remember { mutableStateOf(true) }
+    var pngAlphaKey by remember { mutableStateOf(true) }
+    var pngKeyColorHex by remember { mutableStateOf(0xFF00B140L) }
 
     val projectScenes = remember(scenes, project?.id) {
         val list = if (project != null) scenes.filter { it.projectId == project.id } else scenes
@@ -255,6 +258,28 @@ fun ExportScreen(
                         Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Export Audio Only (WAV)")
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("PNG Sequence Alpha Chroma Key")
+                        Switch(checked = pngAlphaKey, onCheckedChange = { pngAlphaKey = it })
+                    }
+                    if (pngAlphaKey) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("Green" to 0xFF00B140L, "Blue" to 0xFF0047ABL, "Black" to 0xFF000000L, "White" to 0xFFFFFFFFL)) { (lbl, col) ->
+                                FilterChip(selected = pngKeyColorHex == col, onClick = { pngKeyColorHex = col }, label = { Text(lbl) })
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        enabled = activeScene != null && exportState !is ExportTaskState.Rendering,
+                        onClick = {
+                            activeScene?.let { sc ->
+                                onStartPngSequenceExport(renderTitle, sc, resolution, aspect, fps, pngAlphaKey, pngKeyColorHex, subtitles)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("export_png_sequence_button")
+                    ) {
+                        Text(if (pngAlphaKey) "Export Transparent PNG Sequence" else "Export PNG Image Sequence")
                     }
                 }
             }

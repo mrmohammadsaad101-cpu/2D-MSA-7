@@ -101,6 +101,16 @@ object JsonCodec {
         put("capScale", scene.captionConfig.fontScale.toDouble())
         put("capAccent", scene.captionConfig.accentColorHex)
         put("safeZone", scene.safeZoneGuide.name)
+        put("showGrid", scene.showGrid)
+        put("gridSnap", scene.gridSnap)
+        put("ckEn", scene.chromaKeyEnabled)
+        put("ckCol", scene.chromaKeyColorHex)
+        put("ckTol", scene.chromaKeyTolerance.toDouble())
+        put("ckSoft", scene.chromaKeySoftness.toDouble())
+        put("ckSpill", scene.chromaKeySpill.toDouble())
+        put("mutedTracks", JSONArray(scene.mutedTracks.toList()))
+        put("lockedTracks", JSONArray(scene.lockedTracks.toList()))
+        put("hiddenTracks", JSONArray(scene.hiddenTracks.toList()))
         put("camera", JSONObject().apply {
             put("zoom", scene.camera.zoom.toDouble())
             put("panX", scene.camera.panX.toDouble())
@@ -126,6 +136,8 @@ object JsonCodec {
                     put("x", c.x.toDouble()); put("y", c.y.toDouble())
                     put("scale", c.scale.toDouble())
                     put("fr", c.facingRight)
+                    put("fv", c.flipVertical)
+                    put("lk", c.isLocked)
                     put("act", c.activeActionId)
                     put("exp", c.activeExpressionId)
                     put("z", c.zOrder)
@@ -227,6 +239,20 @@ object JsonCodec {
             accentColorHex = o.optLong("capAccent", 0xFFFF9F43)
         )
         val safeZone = runCatching { SafeZoneGuide.valueOf(o.optString("safeZone", "NONE")) }.getOrDefault(SafeZoneGuide.NONE)
+        val showGrid = o.optBoolean("showGrid", false)
+        val gridSnap = o.optBoolean("gridSnap", false)
+        val ckEn = o.optBoolean("ckEn", false)
+        val ckCol = o.optLong("ckCol", 0xFF00B140)
+        val ckTol = o.optDouble("ckTol", 0.28).toFloat().coerceIn(0.05f, 0.75f)
+        val ckSoft = o.optDouble("ckSoft", 0.10).toFloat().coerceIn(0f, 0.35f)
+        val ckSpill = o.optDouble("ckSpill", 0.35).toFloat().coerceIn(0f, 1f)
+        fun readSet(key: String): Set<String> {
+            val arr = o.optJSONArray(key) ?: return emptySet()
+            return buildSet { for (i in 0 until arr.length()) add(arr.optString(i)) }.filter { it.isNotBlank() }.toSet()
+        }
+        val mutedTracks = readSet("mutedTracks")
+        val lockedTracks = readSet("lockedTracks")
+        val hiddenTracks = readSet("hiddenTracks")
         val camObj = o.optJSONObject("camera")
         val camera = if (camObj != null) CameraState(
             zoom = camObj.optDouble("zoom", 1.0).toFloat(),
@@ -267,6 +293,8 @@ object JsonCodec {
                     y = c.optDouble("y", 0.78).toFloat(),
                     scale = c.optDouble("scale", 1.0).toFloat(),
                     facingRight = c.optBoolean("fr", true),
+                    flipVertical = c.optBoolean("fv", false),
+                    isLocked = c.optBoolean("lk", false),
                     activeActionId = c.optString("act", "act_idle_breathe"),
                     activeExpressionId = c.optString("exp", "exp_smiling"),
                     zOrder = c.optInt("z", i + 1),
@@ -412,6 +440,13 @@ object JsonCodec {
             autoDuckMusic = autoDuck,
             captionConfig = captionConfig,
             safeZoneGuide = safeZone,
+            showGrid = showGrid,
+            gridSnap = gridSnap,
+            chromaKeyEnabled = ckEn,
+            chromaKeyColorHex = ckCol,
+            chromaKeyTolerance = ckTol,
+            chromaKeySoftness = ckSoft,
+            chromaKeySpill = ckSpill,
             camera = camera,
             cameraKeyframes = camKeys,
             characters = chars,
@@ -419,7 +454,10 @@ object JsonCodec {
             props = props,
             dialogue = dialogue,
             audioClips = audio,
-            celFrames = cels.ifEmpty { listOf(CelFrame(index = 0)) }
+            celFrames = cels.ifEmpty { listOf(CelFrame(index = 0)) },
+            mutedTracks = mutedTracks,
+            lockedTracks = lockedTracks,
+            hiddenTracks = hiddenTracks
         )
     }.getOrDefault(base)
 

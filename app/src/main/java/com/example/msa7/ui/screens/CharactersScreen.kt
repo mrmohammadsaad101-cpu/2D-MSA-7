@@ -26,9 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -58,16 +60,36 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.msa7.core.AgeStage
+import com.example.msa7.core.BodyBuild
 import com.example.msa7.core.BodyType
 import com.example.msa7.core.BonePose
+import com.example.msa7.core.BrowStyle
 import com.example.msa7.core.CastKitLibrary
 import com.example.msa7.core.CharacterKit
 import com.example.msa7.core.CharacterModel
+import com.example.msa7.core.CharacterTraits
 import com.example.msa7.core.CharacterViewAngle
+import com.example.msa7.core.EarStyle
 import com.example.msa7.core.ExpressionParams
+import com.example.msa7.core.EyeShape
 import com.example.msa7.core.FacialHairStyle
+import com.example.msa7.core.GenderPresentation
+import com.example.msa7.core.GeneratedCharacterCandidate
 import com.example.msa7.core.HairStyle
+import com.example.msa7.core.HeadAccessory
+import com.example.msa7.core.HeadShape
+import com.example.msa7.core.MouthBaseStyle
+import com.example.msa7.core.NeckAccessory
+import com.example.msa7.core.NoseStyle
+import com.example.msa7.core.OutfitStyle
+import com.example.msa7.core.PantsStyle
+import com.example.msa7.core.RandomCharacterGenerator
+import com.example.msa7.core.RandomTraitLocks
+import com.example.msa7.core.ShirtPattern
+import com.example.msa7.core.ShoeStyle
 import com.example.msa7.core.StudioStyle
+import com.example.msa7.storage.CharacterTraitsStore
 import com.example.msa7.ui.AiTaskState
 import com.example.msa7.ui.components.AiStatusBanner
 import com.example.msa7.ui.components.CharacterPreviewSurface
@@ -102,7 +124,12 @@ fun CharactersScreen(
     onSaveAsKit: (CharacterModel, String) -> Unit = { _, _ -> },
     onDeleteCustomKit: (String) -> Unit = {},
     onApplyKit: (CharacterModel, CharacterKit) -> CharacterModel = { c, _ -> c },
-    onSpawnFromKit: (CharacterKit) -> CharacterModel = { CharacterModel(name = "Character") }
+    onSpawnFromKit: (CharacterKit) -> CharacterModel = { CharacterModel(name = "Character") },
+    characterTraitsMap: Map<String, CharacterTraits> = emptyMap(),
+    onUpdateTraits: (String, CharacterTraits) -> Unit = { _, _ -> },
+    onSaveCharacterWithTraits: (CharacterModel, CharacterTraits) -> Unit = { c, _ -> onSaveCharacter(c) },
+    autoOpenRandom: Boolean = false,
+    onConsumeAutoOpenRandom: () -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
@@ -111,6 +138,11 @@ fun CharactersScreen(
     var showRig by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     var showSaveKitDialog by remember { mutableStateOf(false) }
+    var showRandomDialog by remember { mutableStateOf(autoOpenRandom) }
+    if (autoOpenRandom && showRandomDialog) {
+        onConsumeAutoOpenRandom()
+    }
+    val editingTraits = editing?.let { characterTraitsMap[it.id] ?: CharacterTraitsStore.get(it.id) } ?: CharacterTraits()
 
     val filtered = remember(characters, search, favoritesOnly) {
         characters.filter {
@@ -149,22 +181,28 @@ fun CharactersScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
+                        onClick = { showRandomDialog = true },
+                        modifier = Modifier.weight(1.3f).testTag("random_character_button")
+                    ) {
+                        Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("RANDOM")
+                    }
+                    OutlinedButton(
                         onClick = { showAiDialog = true },
                         modifier = Modifier.weight(1f).testTag("ai_character_button")
                     ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("AI Create")
+                        Text("AI")
                     }
                     OutlinedButton(
                         onClick = {
                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        modifier = Modifier.weight(1f).testTag("import_character_button")
+                        modifier = Modifier.testTag("import_character_button")
                     ) {
-                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import")
+                        Icon(Icons.Rounded.Image, contentDescription = "Import Character Image", modifier = Modifier.size(18.dp))
                     }
                     OutlinedButton(
                         onClick = {
@@ -174,7 +212,7 @@ fun CharactersScreen(
                         },
                         modifier = Modifier.testTag("new_character_button")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Manual Character")
+                        Icon(Icons.Rounded.Add, contentDescription = "New Manual Character", modifier = Modifier.size(18.dp))
                     }
                 }
                 AiStatusBanner(state = aiState, onDismiss = onDismissAi)
@@ -411,70 +449,194 @@ fun CharactersScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Text("Body Type", style = MaterialTheme.typography.labelMedium)
+                        var editorSection by remember { mutableStateOf(0) }
+                        val sectionLabels = listOf("Identity", "Face & Parts", "Hair & Acc", "Clothes", "Colors & Voice")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(BodyType.entries) { bt ->
-                                FilterChip(selected = char.bodyType == bt, onClick = { editing = char.copy(bodyType = bt) }, label = { Text(bt.label) })
+                            items(sectionLabels.size) { idx ->
+                                FilterChip(
+                                    selected = editorSection == idx,
+                                    onClick = { editorSection = idx },
+                                    label = { Text(sectionLabels[idx]) },
+                                    modifier = Modifier.testTag("char_section_${idx}")
+                                )
                             }
                         }
 
-                        Text("Hair Style", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(HairStyle.entries) { hs ->
-                                FilterChip(selected = char.hairStyle == hs, onClick = { editing = char.copy(hairStyle = hs) }, label = { Text(hs.label) })
-                            }
-                        }
-
-                        Text("Facial Hair", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(FacialHairStyle.entries) { fh ->
-                                FilterChip(selected = char.facialHair == fh, onClick = { editing = char.copy(facialHair = fh) }, label = { Text(fh.label) })
-                            }
-                        }
-
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Glasses", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Switch(checked = char.hasGlasses, onCheckedChange = { editing = char.copy(hasGlasses = it) })
-                        }
-
-                        LabeledSlider("Nose Scale", char.noseScale, 0.7f..1.5f, { editing = char.copy(noseScale = it) })
-                        LabeledSlider("Eye Scale", char.eyeScale, 0.75f..1.4f, { editing = char.copy(eyeScale = it) })
-
-                        ColorSwatchRow("Skin Tone", SKIN_PALETTE, char.skinColorHex) { editing = char.copy(skinColorHex = it) }
-                        ColorSwatchRow("Hair Color", HAIR_PALETTE, char.hairColorHex) { editing = char.copy(hairColorHex = it) }
-                        ColorSwatchRow("Shirt / Top", OUTFIT_PALETTE, char.shirtColorHex) { editing = char.copy(shirtColorHex = it) }
-                        ColorSwatchRow("Pants / Bottom", OUTFIT_PALETTE, char.pantsColorHex) { editing = char.copy(pantsColorHex = it) }
-                        ColorSwatchRow("Shoes", SHOE_PALETTE, char.shoesColorHex) { editing = char.copy(shoesColorHex = it) }
-
-                        // Voice Profile Studio (TTS Voice, Pitch, Speed & Live Test)
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Voice Profile (TTS)", style = MaterialTheme.typography.titleMedium)
-                                    OutlinedButton(
-                                        onClick = { onTestCharacterVoice(char) },
-                                        modifier = Modifier.testTag("test_voice_button")
-                                    ) {
-                                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Test Voice")
+                        when (editorSection) {
+                            0 -> {
+                                Text("Gender Presentation", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(GenderPresentation.entries) { g ->
+                                        FilterChip(selected = editingTraits.gender == g, onClick = { onUpdateTraits(char.id, editingTraits.copy(gender = g)) }, label = { Text(g.label) })
                                     }
                                 }
+                                Text("Age Stage (${AgeStage.entries.size})", style = MaterialTheme.typography.labelMedium)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(VOICE_PRESETS) { vp ->
+                                    items(AgeStage.entries) { age ->
+                                        FilterChip(selected = editingTraits.ageStage == age, onClick = { onUpdateTraits(char.id, editingTraits.copy(ageStage = age, hasWrinkles = age.defaultWrinkles)) }, label = { Text(age.label) })
+                                    }
+                                }
+                                Text("Body Type (${BodyType.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(BodyType.entries) { bt ->
+                                        FilterChip(selected = char.bodyType == bt, onClick = { editing = char.copy(bodyType = bt) }, label = { Text(bt.label) })
+                                    }
+                                }
+                                Text("Body Build / Proportions (${BodyBuild.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(BodyBuild.entries) { bb ->
+                                        FilterChip(selected = editingTraits.bodyBuild == bb, onClick = { onUpdateTraits(char.id, editingTraits.copy(bodyBuild = bb)) }, label = { Text(bb.label) })
+                                    }
+                                }
+                                Text("Head Shape (${HeadShape.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(HeadShape.entries) { hs ->
+                                        FilterChip(selected = editingTraits.headShape == hs, onClick = { onUpdateTraits(char.id, editingTraits.copy(headShape = hs)) }, label = { Text(hs.label) })
+                                    }
+                                }
+                            }
+                            1 -> {
+                                Text("Eye Shape (${EyeShape.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(EyeShape.entries) { es ->
+                                        FilterChip(selected = editingTraits.eyeShape == es, onClick = { onUpdateTraits(char.id, editingTraits.copy(eyeShape = es)) }, label = { Text(es.label) })
+                                    }
+                                }
+                                Text("Eyebrow Style (${BrowStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(BrowStyle.entries) { bs ->
+                                        FilterChip(selected = editingTraits.browStyle == bs, onClick = { onUpdateTraits(char.id, editingTraits.copy(browStyle = bs)) }, label = { Text(bs.label) })
+                                    }
+                                }
+                                Text("Nose Style (${NoseStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(NoseStyle.entries) { ns ->
+                                        FilterChip(selected = editingTraits.noseStyle == ns, onClick = { onUpdateTraits(char.id, editingTraits.copy(noseStyle = ns)) }, label = { Text(ns.label) })
+                                    }
+                                }
+                                Text("Mouth Base Style (${MouthBaseStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(MouthBaseStyle.entries) { mb ->
+                                        FilterChip(selected = editingTraits.mouthBaseStyle == mb, onClick = { onUpdateTraits(char.id, editingTraits.copy(mouthBaseStyle = mb)) }, label = { Text(mb.label) })
+                                    }
+                                }
+                                Text("Ear Style (${EarStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(EarStyle.entries) { er ->
+                                        FilterChip(selected = editingTraits.earStyle == er, onClick = { onUpdateTraits(char.id, editingTraits.copy(earStyle = er)) }, label = { Text(er.label) })
+                                    }
+                                }
+                                Text("Facial Details & Aging", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    item { FilterChip(selected = editingTraits.hasEyelashes, onClick = { onUpdateTraits(char.id, editingTraits.copy(hasEyelashes = !editingTraits.hasEyelashes)) }, label = { Text("Eyelashes") }) }
+                                    item { FilterChip(selected = editingTraits.hasFreckles, onClick = { onUpdateTraits(char.id, editingTraits.copy(hasFreckles = !editingTraits.hasFreckles)) }, label = { Text("Freckles") }) }
+                                    item { FilterChip(selected = editingTraits.hasWrinkles, onClick = { onUpdateTraits(char.id, editingTraits.copy(hasWrinkles = !editingTraits.hasWrinkles)) }, label = { Text("Wrinkles") }) }
+                                    item { FilterChip(selected = editingTraits.hasScar, onClick = { onUpdateTraits(char.id, editingTraits.copy(hasScar = !editingTraits.hasScar)) }, label = { Text("Scar") }) }
+                                    item { FilterChip(selected = editingTraits.hasSilverHairTint, onClick = { onUpdateTraits(char.id, editingTraits.copy(hasSilverHairTint = !editingTraits.hasSilverHairTint)) }, label = { Text("Silver Hair") }) }
+                                }
+                                LabeledSlider("Nose Scale", char.noseScale, 0.7f..1.5f, { editing = char.copy(noseScale = it) })
+                                LabeledSlider("Eye Scale", char.eyeScale, 0.75f..1.4f, { editing = char.copy(eyeScale = it) })
+                            }
+                            2 -> {
+                                Text("Hair Style (${HairStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(HairStyle.entries) { hs ->
+                                        FilterChip(selected = char.hairStyle == hs, onClick = { editing = char.copy(hairStyle = hs) }, label = { Text(hs.label) })
+                                    }
+                                }
+                                Text("Facial Hair (${FacialHairStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(FacialHairStyle.entries) { fh ->
+                                        FilterChip(selected = char.facialHair == fh, onClick = { editing = char.copy(facialHair = fh) }, label = { Text(fh.label) })
+                                    }
+                                }
+                                Text("Head Accessory / Eyewear (${HeadAccessory.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(HeadAccessory.entries) { ha ->
                                         FilterChip(
-                                            selected = char.voiceProfileName == vp,
-                                            onClick = { editing = char.copy(voiceProfileName = vp) },
-                                            label = { Text(vp) }
+                                            selected = editingTraits.headAccessory == ha,
+                                            onClick = {
+                                                onUpdateTraits(char.id, editingTraits.copy(headAccessory = ha))
+                                                if (ha in listOf(HeadAccessory.GLASSES_ROUND, HeadAccessory.GLASSES_SQUARE, HeadAccessory.SUNGLASSES)) {
+                                                    editing = char.copy(hasGlasses = true)
+                                                } else if (ha == HeadAccessory.NONE) {
+                                                    editing = char.copy(hasGlasses = false)
+                                                }
+                                            },
+                                            label = { Text(ha.label) }
                                         )
                                     }
                                 }
-                                LabeledSlider("Voice Pitch", char.voicePitch, 0.55f..1.85f, { editing = char.copy(voicePitch = it) }, "%.2fx".format(char.voicePitch))
-                                LabeledSlider("Voice Speed", char.voiceSpeed, 0.6f..1.8f, { editing = char.copy(voiceSpeed = it) }, "%.2fx".format(char.voiceSpeed))
+                                Text("Neck & Back Accessory (${NeckAccessory.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(NeckAccessory.entries) { na ->
+                                        FilterChip(selected = editingTraits.neckAccessory == na, onClick = { onUpdateTraits(char.id, editingTraits.copy(neckAccessory = na)) }, label = { Text(na.label) })
+                                    }
+                                }
+                            }
+                            3 -> {
+                                Text("Outfit / Top Style (${OutfitStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(OutfitStyle.entries) { os ->
+                                        FilterChip(selected = editingTraits.outfitStyle == os, onClick = { onUpdateTraits(char.id, editingTraits.copy(outfitStyle = os)) }, label = { Text(os.label) })
+                                    }
+                                }
+                                Text("Fabric Pattern (${ShirtPattern.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(ShirtPattern.entries) { sp ->
+                                        FilterChip(selected = editingTraits.shirtPattern == sp, onClick = { onUpdateTraits(char.id, editingTraits.copy(shirtPattern = sp)) }, label = { Text(sp.label) })
+                                    }
+                                }
+                                Text("Pants / Skirt / Bottoms (${PantsStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(PantsStyle.entries) { ps ->
+                                        FilterChip(selected = editingTraits.pantsStyle == ps, onClick = { onUpdateTraits(char.id, editingTraits.copy(pantsStyle = ps)) }, label = { Text(ps.label) })
+                                    }
+                                }
+                                Text("Footwear (${ShoeStyle.entries.size})", style = MaterialTheme.typography.labelMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(ShoeStyle.entries) { sh ->
+                                        FilterChip(selected = editingTraits.shoeStyle == sh, onClick = { onUpdateTraits(char.id, editingTraits.copy(shoeStyle = sh)) }, label = { Text(sh.label) })
+                                    }
+                                }
+                            }
+                            4 -> {
+                                ColorSwatchRow("Skin Tone", SKIN_PALETTE, char.skinColorHex) { editing = char.copy(skinColorHex = it) }
+                                ColorSwatchRow("Hair Color", HAIR_PALETTE, char.hairColorHex) { editing = char.copy(hairColorHex = it) }
+                                ColorSwatchRow("Shirt / Top", OUTFIT_PALETTE, char.shirtColorHex) { editing = char.copy(shirtColorHex = it) }
+                                ColorSwatchRow("Pants / Bottom", OUTFIT_PALETTE, char.pantsColorHex) { editing = char.copy(pantsColorHex = it) }
+                                ColorSwatchRow("Shoes", SHOE_PALETTE, char.shoesColorHex) { editing = char.copy(shoesColorHex = it) }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Voice Profile (TTS)", style = MaterialTheme.typography.titleMedium)
+                                            OutlinedButton(
+                                                onClick = { onTestCharacterVoice(char) },
+                                                modifier = Modifier.testTag("test_voice_button")
+                                            ) {
+                                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Test Voice")
+                                            }
+                                        }
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(VOICE_PRESETS) { vp ->
+                                                FilterChip(
+                                                    selected = char.voiceProfileName == vp,
+                                                    onClick = { editing = char.copy(voiceProfileName = vp) },
+                                                    label = { Text(vp) }
+                                                )
+                                            }
+                                        }
+                                        LabeledSlider("Voice Pitch", char.voicePitch, 0.55f..1.85f, { editing = char.copy(voicePitch = it) }, "%.2fx".format(char.voicePitch))
+                                        LabeledSlider("Voice Speed", char.voiceSpeed, 0.6f..1.8f, { editing = char.copy(voiceSpeed = it) }, "%.2fx".format(char.voiceSpeed))
+                                    }
+                                }
                             }
                         }
 
@@ -567,6 +729,123 @@ fun CharactersScreen(
                 ) { Text("Save Kit") }
             },
             dismissButton = { TextButton(onClick = { showSaveKitDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showRandomDialog) {
+        var locks by remember { mutableStateOf(RandomTraitLocks()) }
+        var seedInput by remember { mutableStateOf((System.currentTimeMillis() % 99999L).toString()) }
+        var candidates by remember {
+            val s = seedInput.toLongOrNull() ?: 42L
+            mutableStateOf(
+                RandomCharacterGenerator.generateCandidates(
+                    count = 4,
+                    baseSeed = s,
+                    baseCharacter = editing,
+                    baseTraits = editingTraits,
+                    locks = locks
+                ).onEach { CharacterTraitsStore.putInMemory(it.character.id, it.traits) }
+            )
+        }
+        var selectedIdx by remember { mutableStateOf(0) }
+
+        fun reroll(newSeed: Long) {
+            seedInput = newSeed.toString()
+            val list = RandomCharacterGenerator.generateCandidates(
+                count = 4,
+                baseSeed = newSeed,
+                baseCharacter = editing,
+                baseTraits = editingTraits,
+                locks = locks
+            )
+            list.forEach { CharacterTraitsStore.putInMemory(it.character.id, it.traits) }
+            candidates = list
+            selectedIdx = 0
+        }
+
+        AlertDialog(
+            onDismissRequest = { showRandomDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Casino, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Random Character Generator")
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Lock categories to keep current traits while randomizing:", style = MaterialTheme.typography.labelSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        item { FilterChip(selected = locks.lockGenderAge, onClick = { locks = locks.copy(lockGenderAge = !locks.lockGenderAge) }, label = { Text("Age/Sex") }, leadingIcon = if (locks.lockGenderAge) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                        item { FilterChip(selected = locks.lockHead, onClick = { locks = locks.copy(lockHead = !locks.lockHead) }, label = { Text("Head") }, leadingIcon = if (locks.lockHead) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                        item { FilterChip(selected = locks.lockHair, onClick = { locks = locks.copy(lockHair = !locks.lockHair) }, label = { Text("Hair") }, leadingIcon = if (locks.lockHair) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                        item { FilterChip(selected = locks.lockOutfit, onClick = { locks = locks.copy(lockOutfit = !locks.lockOutfit) }, label = { Text("Outfit") }, leadingIcon = if (locks.lockOutfit) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                        item { FilterChip(selected = locks.lockColors, onClick = { locks = locks.copy(lockColors = !locks.lockColors) }, label = { Text("Colors") }, leadingIcon = if (locks.lockColors) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                        item { FilterChip(selected = locks.lockVoice, onClick = { locks = locks.copy(lockVoice = !locks.lockVoice) }, label = { Text("Voice") }, leadingIcon = if (locks.lockVoice) ({ Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp)) }) else null) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = seedInput,
+                            onValueChange = { seedInput = it.filter { ch -> ch.isDigit() }.take(9) },
+                            label = { Text("Seed") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = { reroll(kotlin.random.Random.nextLong(1000L, 9999999L)) }) {
+                            Text("Roll")
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(candidates.indices.toList()) { idx ->
+                            val cand: GeneratedCharacterCandidate = candidates[idx]
+                            val sel = idx == selectedIdx
+                            Surface(
+                                color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .width(114.dp)
+                                    .border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    .clickable { selectedIdx = idx }
+                            ) {
+                                Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CharacterPreviewSurface(
+                                        character = cand.character,
+                                        expression = ExpressionParams(mouthCurve = 0.5f),
+                                        pose = BonePose(),
+                                        modifier = Modifier.size(72.dp)
+                                    )
+                                    Text(cand.character.name, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text("${cand.traits.ageStage.label}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Text("${cand.traits.outfitStyle.label}", style = MaterialTheme.typography.labelSmall, maxLines = 1, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val chosen = candidates[selectedIdx]
+                    val freshId = "char_${System.currentTimeMillis() % 1000000}"
+                    val savedModel = chosen.character.copy(id = freshId)
+                    onSaveCharacterWithTraits(savedModel, chosen.traits)
+                    editing = savedModel
+                    showRandomDialog = false
+                }) { Text("Save New Cast") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    editing?.let { cur ->
+                        TextButton(onClick = {
+                            val chosen = candidates[selectedIdx]
+                            val updated = chosen.character.copy(id = cur.id, name = cur.name)
+                            onSaveCharacterWithTraits(updated, chosen.traits)
+                            editing = updated
+                            showRandomDialog = false
+                        }) { Text("Apply") }
+                    }
+                    TextButton(onClick = { showRandomDialog = false }) { Text("Close") }
+                }
+            }
         )
     }
 }

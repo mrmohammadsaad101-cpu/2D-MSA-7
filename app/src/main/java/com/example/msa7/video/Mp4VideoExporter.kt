@@ -608,7 +608,7 @@ object Mp4VideoExporter {
         }
     }
 
-    private fun computeDimensions(res: ExportResolution, aspect: AspectRatioOption): Pair<Int, Int> {
+    internal fun computeDimensions(res: ExportResolution, aspect: AspectRatioOption): Pair<Int, Int> {
         val base = res.shortSide
         val (w, h) = when (aspect) {
             AspectRatioOption.LANDSCAPE_16_9 -> (base * 16 / 9) to base

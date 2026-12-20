@@ -121,17 +121,25 @@ import com.example.msa7.core.StrokePoint
 import com.example.msa7.core.WeatherFx
 import com.example.msa7.expressions.ExpressionLibrary
 import com.example.msa7.rigging.SkeletalRigEngine
+import com.example.msa7.storage.MultiFormatAssetImporter
 import com.example.msa7.ui.AiTaskState
 import com.example.msa7.ui.components.AiStatusBanner
+import com.example.msa7.ui.components.AudioClipInspectorCard
+import com.example.msa7.ui.components.CameraKeyInspectorCard
+import com.example.msa7.ui.components.CelFrameInspectorCard
 import com.example.msa7.ui.components.ClipInspectorCard
 import com.example.msa7.ui.components.ContinuityQaDialog
+import com.example.msa7.ui.components.DialogueInspectorCard
 import com.example.msa7.ui.components.LabeledSlider
 import com.example.msa7.ui.components.ProNleTimeline
 import com.example.msa7.ui.components.SceneStageSurface
+import com.example.msa7.ui.components.StudioActPanel
+import com.example.msa7.ui.components.TimelineSelection
 import kotlin.math.hypot
 
 private enum class StudioToolTab(val label: String) {
     STAGE("Stage"),
+    ACT("Act"),
     RIG("Rig IK"),
     DRAW("Cel Draw"),
     AI("AI / Script"),
@@ -222,7 +230,23 @@ fun AnimationStudioScreen(
     onUpdateCelLayerOpacity: (Int, Float) -> Unit = { _, _ -> },
     onDeleteCelLayer: (Int) -> Unit = {},
     onAutoCutCamera: () -> Unit = {},
-    onAddProceduralSfx: (BuiltInSfx) -> Unit = {}
+    onAddProceduralSfx: (BuiltInSfx) -> Unit = {},
+    favoriteActionIds: Set<String> = emptySet(),
+    favoriteExpressionIds: Set<String> = emptySet(),
+    onToggleActionFav: (String) -> Unit = {},
+    onToggleExpressionFav: (String) -> Unit = {},
+    onToggleTrackMute: (String) -> Unit = {},
+    onToggleTrackLock: (String) -> Unit = {},
+    onToggleTrackHidden: (String) -> Unit = {},
+    onUpdateCameraKey: (String, (com.example.msa7.core.CameraKeyframe) -> com.example.msa7.core.CameraKeyframe) -> Unit = { _, _ -> },
+    onDuplicateCameraKey: (String) -> Unit = {},
+    onUpdateDialogueTransform: (String, (DialogueLine) -> DialogueLine) -> Unit = { _, _ -> },
+    onDuplicateDialogue: (String) -> Unit = {},
+    onDuplicateAudioClip: (String) -> Unit = {},
+    onDuplicateCelAt: (Int) -> Unit = {},
+    onDeleteCelAt: (Int) -> Unit = {},
+    onUpdateCelExposureAt: (Int, Int) -> Unit = { _, _ -> },
+    onImportMultiFormat: (Uri, Boolean) -> Unit = { _, _ -> }
 ) {
     if (scene == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -247,7 +271,11 @@ fun AnimationStudioScreen(
     var draggedPropId by remember { mutableStateOf<String?>(null) }
     var draggedCharId by remember { mutableStateOf<String?>(null) }
     var activeIkEffector by remember { mutableStateOf<IkEffector?>(null) }
+    var timelineSelection by remember { mutableStateOf<TimelineSelection?>(null) }
     val liveDraftPoints = remember { mutableStateListOf<StrokePoint>() }
+
+    // Keep external selectedClipId synchronized into unified timelineSelection
+    val effectiveSelection: TimelineSelection? = timelineSelection ?: selectedClipId?.let { TimelineSelection.CharacterClip(it) }
 
     val context = LocalContext.current
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -270,6 +298,11 @@ fun AnimationStudioScreen(
             onAddBackground(BackgroundAsset(id = id, name = "Custom BG", importedUri = uri.toString(), category = "Imported"), uri)
             onMutateScene(true, "Background") { s -> s.copy(backgroundId = id) }
         }
+    }
+    val anyFormatImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportMultiFormat(uri, true)
     }
 
     val activeBg = backgrounds.firstOrNull { it.id == scene.backgroundId }
@@ -415,11 +448,16 @@ fun AnimationStudioScreen(
                                         }
                                     } else if (cId != null) {
                                         onMutateScene(false, "Move Character") { s ->
+                                            val snap = s.gridSnap
                                             s.copy(characters = s.characters.map { ch ->
-                                                if (ch.characterId == cId) {
+                                                if (ch.characterId == cId && !ch.isLocked) {
+                                                    val rawX = (ch.x + dx).coerceIn(0.08f, 0.92f)
+                                                    val rawY = (ch.y + dy).coerceIn(0.45f, 0.95f)
+                                                    val nx = if (snap) (kotlin.math.round(rawX * 20f) / 20f) else rawX
+                                                    val ny = if (snap) (kotlin.math.round(rawY * 20f) / 20f) else rawY
                                                     ch.copy(
-                                                        x = (ch.x + dx).coerceIn(0.08f, 0.92f),
-                                                        y = (ch.y + dy).coerceIn(0.45f, 0.95f),
+                                                        x = nx,
+                                                        y = ny,
                                                         facingRight = if (kotlin.math.abs(dx) > 0.002f) dx > 0f else ch.facingRight
                                                     )
                                                 } else ch
@@ -555,18 +593,35 @@ fun AnimationStudioScreen(
             }
         }
 
-        // Pro Multi-Track Zoomable NLE Timeline
+        // Pro Multi-Track Zoomable NLE Timeline (every item controllable!)
         ProNleTimeline(
             scene = scene,
             allCharacters = allCharacters,
             playheadMs = playheadMs,
             isPlaying = isPlaying,
-            selectedClipId = selectedClipId,
+            selection = effectiveSelection,
             onTogglePlay = onTogglePlay,
             onSeek = onSeek,
-            onSelectClip = onSelectClip,
+            onSelect = { sel ->
+                timelineSelection = sel
+                if (sel is TimelineSelection.CharacterClip) {
+                    onSelectClip(sel.id)
+                } else {
+                    onSelectClip(null)
+                    if (sel is TimelineSelection.CelItem) onSetActiveCel(sel.index)
+                }
+            },
             onAddCameraKey = {
                 onAddCameraKey(scene.camera.shotLabel, scene.camera.zoom, scene.camera.panX, scene.camera.panY, scene.camera.shakeIntensity, EasingCurve.EASE_IN_OUT)
+            },
+            onToggleMute = onToggleTrackMute,
+            onToggleLock = onToggleTrackLock,
+            onToggleHidden = onToggleTrackHidden,
+            onAdjustDuration = { delta ->
+                onMutateScene(true, "Scene Duration") { s ->
+                    val next = (s.durationMs + delta).coerceIn(2000L, 120000L)
+                    s.copy(durationMs = next)
+                }
             }
         )
 
@@ -591,27 +646,186 @@ fun AnimationStudioScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Live NLE Clip Inspector when any timeline clip is selected!
-            selectedClip?.let { clip ->
-                item(key = "inspector_${clip.id}") {
-                    val chName = allCharacters.firstOrNull { it.id == clip.characterId }?.name ?: "Character"
-                    ClipInspectorCard(
-                        clip = clip,
-                        sceneDurationMs = scene.durationMs,
-                        characterName = chName,
-                        actions = allActList,
-                        expressions = allExprList,
-                        onUpdate = { fn -> onUpdateClip(clip.id, fn) },
-                        onShift = { delta -> onShiftClip(clip.id, delta) },
-                        onSplit = { onSplitClip(clip.id) },
-                        onDuplicate = { onDuplicateClip(clip.id) },
-                        onDelete = { onDeleteClip(clip.id) },
-                        onClose = { onSelectClip(null) }
-                    )
+            // Unified NLE Inspector for EVERY timeline track type
+            when (val sel = effectiveSelection) {
+                is TimelineSelection.CharacterClip -> {
+                    val clip = scene.clips.firstOrNull { it.id == sel.id }
+                    if (clip != null) {
+                        item(key = "inspector_clip_${clip.id}") {
+                            val chName = allCharacters.firstOrNull { it.id == clip.characterId }?.name ?: "Character"
+                            ClipInspectorCard(
+                                clip = clip,
+                                sceneDurationMs = scene.durationMs,
+                                characterName = chName,
+                                actions = allActList,
+                                expressions = allExprList,
+                                isLocked = "CHAR:${clip.characterId}" in scene.lockedTracks,
+                                onUpdate = { fn -> onUpdateClip(clip.id, fn) },
+                                onShift = { delta -> onShiftClip(clip.id, delta) },
+                                onSplit = { onSplitClip(clip.id) },
+                                onDuplicate = { onDuplicateClip(clip.id) },
+                                onDelete = {
+                                    onDeleteClip(clip.id)
+                                    timelineSelection = null
+                                },
+                                onClose = {
+                                    timelineSelection = null
+                                    onSelectClip(null)
+                                }
+                            )
+                        }
+                    }
                 }
+                is TimelineSelection.CameraKey -> {
+                    val kf = scene.cameraKeyframes.firstOrNull { it.id == sel.id }
+                    if (kf != null) {
+                        item(key = "inspector_cam_${kf.id}") {
+                            CameraKeyInspectorCard(
+                                kf = kf,
+                                sceneDurationMs = scene.durationMs,
+                                isLocked = "CAM" in scene.lockedTracks,
+                                onUpdate = { fn -> onUpdateCameraKey(kf.id, fn) },
+                                onDuplicate = { onDuplicateCameraKey(kf.id) },
+                                onDelete = {
+                                    onDeleteCameraKey(kf.id)
+                                    timelineSelection = null
+                                },
+                                onClose = { timelineSelection = null }
+                            )
+                        }
+                    }
+                }
+                is TimelineSelection.DialogueItem -> {
+                    val dl = scene.dialogue.firstOrNull { it.id == sel.id }
+                    if (dl != null) {
+                        item(key = "inspector_dlg_${dl.id}") {
+                            DialogueInspectorCard(
+                                line = dl,
+                                sceneDurationMs = scene.durationMs,
+                                allCharacters = allCharacters,
+                                isLocked = "DLG" in scene.lockedTracks,
+                                onUpdate = { fn -> onUpdateDialogueTransform(dl.id, fn) },
+                                onPreviewTts = { onPreviewDialogueTts(dl) },
+                                onBakeTts = { onBakeDialogueTts(dl) },
+                                onDuplicate = { onDuplicateDialogue(dl.id) },
+                                onDelete = {
+                                    onDeleteDialogue(dl.id)
+                                    timelineSelection = null
+                                },
+                                onClose = { timelineSelection = null }
+                            )
+                        }
+                    }
+                }
+                is TimelineSelection.AudioItem -> {
+                    val ac = scene.audioClips.firstOrNull { it.id == sel.id }
+                    if (ac != null) {
+                        val tKey = when (ac.kind) {
+                            AudioTrackKind.VOICE -> "VO"
+                            AudioTrackKind.SFX -> "SFX"
+                            AudioTrackKind.MUSIC -> "MUS"
+                        }
+                        item(key = "inspector_aud_${ac.id}") {
+                            AudioClipInspectorCard(
+                                clip = ac,
+                                sceneDurationMs = scene.durationMs,
+                                allCharacters = allCharacters,
+                                isLocked = tKey in scene.lockedTracks,
+                                onUpdate = { fn -> onUpdateAudioClip(ac.id, fn) },
+                                onPlay = { onPlayAudioClip(ac.filePath) },
+                                onDuplicate = { onDuplicateAudioClip(ac.id) },
+                                onDelete = {
+                                    onDeleteAudioClip(ac.id)
+                                    timelineSelection = null
+                                },
+                                onClose = { timelineSelection = null }
+                            )
+                        }
+                    }
+                }
+                is TimelineSelection.CelItem -> {
+                    val frame = scene.celFrames.getOrNull(sel.index)
+                    if (frame != null) {
+                        item(key = "inspector_cel_${sel.index}") {
+                            CelFrameInspectorCard(
+                                frame = frame,
+                                frameIndex = sel.index,
+                                canDelete = scene.celFrames.size > 1,
+                                isLocked = "CEL" in scene.lockedTracks,
+                                onExposureDelta = { delta -> onUpdateCelExposureAt(sel.index, delta) },
+                                onDuplicate = { onDuplicateCelAt(sel.index) },
+                                onClearLayer = {
+                                    onSetActiveCel(sel.index)
+                                    onClearLayer(activeLayerIdx)
+                                },
+                                onJumpToDraw = {
+                                    onSetActiveCel(sel.index)
+                                    activeTool = StudioToolTab.DRAW
+                                },
+                                onDelete = {
+                                    onDeleteCelAt(sel.index)
+                                    timelineSelection = null
+                                },
+                                onClose = { timelineSelection = null }
+                            )
+                        }
+                    }
+                }
+                null -> {}
             }
 
             when (activeTool) {
+                StudioToolTab.ACT -> {
+                    item(key = "studio_act_panel") {
+                        StudioActPanel(
+                            scene = scene,
+                            allCharacters = allCharacters,
+                            selectedInst = selectedInst,
+                            allActions = allActList,
+                            allExpressions = allExprList,
+                            favoriteActionIds = favoriteActionIds,
+                            favoriteExpressionIds = favoriteExpressionIds,
+                            onSelectChar = { cid -> onSelectChar(cid) },
+                            onApplyNow = { cid, actId, expId ->
+                                onMutateScene(true, "Act Performance") { s ->
+                                    s.copy(characters = s.characters.map { ch ->
+                                        if (ch.characterId == cid) ch.copy(activeActionId = actId, activeExpressionId = expId, manualPoseOverride = null) else ch
+                                    })
+                                }
+                            },
+                            onInsertClip = { cid, actId, expId, durMs, speed ->
+                                onMutateScene(true, "Insert Action Clip") { s ->
+                                    val start = playheadMs.coerceIn(0L, (s.durationMs - 400L).coerceAtLeast(0L))
+                                    val end = (start + durMs).coerceAtMost(s.durationMs + durMs)
+                                    val inst = s.characters.firstOrNull { it.characterId == cid }
+                                    val act = ActionLibrary.findById(actId, customActions)
+                                    val startX = inst?.x ?: 0.5f
+                                    val dir = if (inst?.facingRight == false) -1f else 1f
+                                    val endX = (startX + act.travelSpeedX * (durMs / 1000f) * dir).coerceIn(0.12f, 0.88f)
+                                    val newClip = CharacterTimelineClip(
+                                        characterId = cid,
+                                        actionId = actId,
+                                        expressionId = expId,
+                                        startMs = start,
+                                        endMs = end,
+                                        startX = startX,
+                                        endX = endX,
+                                        speed = speed,
+                                        facingRight = inst?.facingRight ?: true
+                                    )
+                                    timelineSelection = TimelineSelection.CharacterClip(newClip.id)
+                                    onSelectClip(newClip.id)
+                                    s.copy(
+                                        durationMs = maxOf(s.durationMs, end),
+                                        clips = (s.clips + newClip).sortedBy { it.startMs }
+                                    )
+                                }
+                            },
+                            onToggleActionFav = onToggleActionFav,
+                            onToggleExpressionFav = onToggleExpressionFav
+                        )
+                    }
+                }
                 StudioToolTab.STAGE -> {
                     item {
                         Text("Active Cast (Tap or drag ANY character/prop on stage)", style = MaterialTheme.typography.labelMedium)
@@ -648,6 +862,85 @@ fun AnimationStudioScreen(
                                         },
                                         "${(inst.scale * 100).toInt()}%"
                                     )
+                                    LabeledSlider(
+                                        "Stage X Position",
+                                        inst.x,
+                                        0.08f..0.92f,
+                                        { nx ->
+                                            if (!inst.isLocked) {
+                                                onMutateScene(false, "Position X") { s ->
+                                                    val valX = if (s.gridSnap) (kotlin.math.round(nx * 20f) / 20f) else nx
+                                                    s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(x = valX) else it })
+                                                }
+                                            }
+                                        },
+                                        "${(inst.x * 100).toInt()}%"
+                                    )
+                                    LabeledSlider(
+                                        "Stage Y Position",
+                                        inst.y,
+                                        0.45f..0.95f,
+                                        { ny ->
+                                            if (!inst.isLocked) {
+                                                onMutateScene(false, "Position Y") { s ->
+                                                    val valY = if (s.gridSnap) (kotlin.math.round(ny * 20f) / 20f) else ny
+                                                    s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(y = valY) else it })
+                                                }
+                                            }
+                                        },
+                                        "${(inst.y * 100).toInt()}%"
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = inst.isLocked,
+                                                onClick = {
+                                                    onMutateScene(true, "Lock Position") { s ->
+                                                        s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(isLocked = !it.isLocked) else it })
+                                                    }
+                                                },
+                                                label = { Text(if (inst.isLocked) "Locked" else "Lock Pos") }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = inst.flipVertical,
+                                                onClick = {
+                                                    onMutateScene(true, "Flip Vertical") { s ->
+                                                        s.copy(characters = s.characters.map { if (it.characterId == inst.characterId) it.copy(flipVertical = !it.flipVertical) else it })
+                                                    }
+                                                },
+                                                label = { Text("Flip V") }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = scene.showGrid,
+                                                onClick = { onMutateScene(false, "Grid") { s -> s.copy(showGrid = !s.showGrid) } },
+                                                label = { Text("Grid") }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = scene.gridSnap,
+                                                onClick = { onMutateScene(false, "Snap") { s -> s.copy(gridSnap = !s.gridSnap) } },
+                                                label = { Text("Snap") }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    onMutateScene(true, "Reset Transform") { s ->
+                                                        s.copy(characters = s.characters.map {
+                                                            if (it.characterId == inst.characterId) it.copy(x = 0.5f, y = 0.84f, scale = 0.95f, facingRight = true, flipVertical = false, isLocked = false) else it
+                                                        })
+                                                    }
+                                                },
+                                                label = { Text("Reset") }
+                                            )
+                                        }
+                                    }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedButton(onClick = {
                                             onMutateScene(true, "Flip Facing") { s ->
@@ -677,13 +970,23 @@ fun AnimationStudioScreen(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Background & Chroma Key", style = MaterialTheme.typography.labelMedium)
-                            OutlinedButton(
-                                onClick = { bgImportLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                modifier = Modifier.testTag("studio_import_bg_button")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Import BG")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { anyFormatImportLauncher.launch(MultiFormatAssetImporter.SUPPORTED_MIME_TYPES) },
+                                    modifier = Modifier.testTag("studio_import_any_button")
+                                ) {
+                                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Any")
+                                }
+                                OutlinedButton(
+                                    onClick = { bgImportLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    modifier = Modifier.testTag("studio_import_bg_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("BG")
+                                }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -743,6 +1046,28 @@ fun AnimationStudioScreen(
                             onValueChange = { d -> onMutateScene(false, "Parallax") { s -> s.copy(parallaxDepth = d) } },
                             displayText = if (activeBg?.category?.equals("Chroma", true) == true) "Off (Chroma)" else "${(scene.parallaxDepth * 100).toInt()}%"
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Chroma Key Removal Settings", style = MaterialTheme.typography.labelMedium)
+                            Switch(
+                                checked = scene.chromaKeyEnabled,
+                                onCheckedChange = { en -> onMutateScene(false, "Chroma Key") { s -> s.copy(chromaKeyEnabled = en) } }
+                            )
+                        }
+                        if (scene.chromaKeyEnabled) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf("Green" to 0xFF00B140L, "Blue" to 0xFF0047ABL, "Black" to 0xFF000000L, "White" to 0xFFFFFFFFL)) { (lbl, col) ->
+                                    FilterChip(
+                                        selected = scene.chromaKeyColorHex == col,
+                                        onClick = { onMutateScene(false, "Key Color") { s -> s.copy(chromaKeyColorHex = col) } },
+                                        label = { Text(lbl) }
+                                    )
+                                }
+                            }
+                            LabeledSlider("Tolerance", scene.chromaKeyTolerance, 0.05f..0.75f, { v -> onMutateScene(false, "Key Tol") { s -> s.copy(chromaKeyTolerance = v) } })
+                            LabeledSlider("Edge Softness", scene.chromaKeySoftness, 0.01f..0.35f, { v -> onMutateScene(false, "Key Soft") { s -> s.copy(chromaKeySoftness = v) } })
+                            LabeledSlider("Spill Suppression", scene.chromaKeySpill, 0f..1f, { v -> onMutateScene(false, "Key Spill") { s -> s.copy(chromaKeySpill = v) } })
+                        }
                     }
                     // Scene Duration & FPS Controls
                     item {

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
@@ -83,6 +84,7 @@ import com.example.msa7.core.FacialExpressionPreset
 import com.example.msa7.core.PropKind
 import com.example.msa7.core.VisemeShape
 import com.example.msa7.expressions.ExpressionLibrary
+import com.example.msa7.storage.MultiFormatAssetImporter
 import com.example.msa7.ui.AiTaskState
 import com.example.msa7.ui.components.AiStatusBanner
 import com.example.msa7.ui.components.CharacterPreviewSurface
@@ -112,10 +114,16 @@ fun AssetLibraryScreen(
     onToggleActionFav: (String) -> Unit = {},
     onDeleteCustomExpression: (String) -> Unit = {},
     onDeleteCustomAction: (String) -> Unit = {},
-    onDeleteBackground: (String) -> Unit = {}
+    onDeleteBackground: (String) -> Unit = {},
+    onImportMultiFormat: (Uri) -> Unit = {}
 ) {
     var tabIndex by remember { mutableIntStateOf(0) }
     val previewChar = characters.firstOrNull() ?: CharacterModel(name = "Demo")
+    val anyFormatLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportMultiFormat(uri)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tabIndex) {
@@ -137,6 +145,39 @@ fun AssetLibraryScreen(
                 icon = { Icon(Icons.Rounded.Image, contentDescription = null) },
                 modifier = Modifier.testTag("tab_backgrounds")
             )
+        }
+
+        // Universal Multi-Format Import Banner
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import Any Format", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "PNG, JPG, WebP, BMP, GIF, SVG, JSON, WAV, MP3, M4A, OGG, FLAC, TXT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { anyFormatLauncher.launch(MultiFormatAssetImporter.SUPPORTED_MIME_TYPES) },
+                    modifier = Modifier.testTag("asset_import_any_format_button")
+                ) {
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Import")
+                }
+            }
         }
 
         AiStatusBanner(state = aiState, onDismiss = onDismissAi, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -167,7 +208,8 @@ fun AssetLibraryScreen(
                 onSelectBg = onSelectBackgroundForScene,
                 onAddBackground = onAddBackground,
                 onDeleteBackground = onDeleteBackground,
-                onAddProp = onAddPropToScene
+                onAddProp = onAddPropToScene,
+                onImportMultiFormat = onImportMultiFormat
             )
         }
     }
@@ -634,7 +676,8 @@ private fun BackgroundsAndPropsTab(
     onSelectBg: (String) -> Unit,
     onAddBackground: (BackgroundAsset, Uri?) -> Unit,
     onDeleteBackground: (String) -> Unit,
-    onAddProp: (PropKind) -> Unit
+    onAddProp: (PropKind) -> Unit,
+    onImportMultiFormat: (Uri) -> Unit
 ) {
     var selectedBgCat by remember { mutableStateOf("All") }
     val bgCats = remember(backgrounds) { listOf("All") + backgrounds.map { it.category }.distinct() }
@@ -647,6 +690,9 @@ private fun BackgroundsAndPropsTab(
             onAddBackground(BackgroundAsset(id = id, name = "Imported BG", importedUri = uri.toString(), category = "Imported"), uri)
         }
     }
+    val anyFormatPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportMultiFormat(uri)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -656,12 +702,21 @@ private fun BackgroundsAndPropsTab(
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Background Library (${filteredBgs.size})", style = MaterialTheme.typography.titleLarge)
-                OutlinedButton(onClick = {
-                    bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Import BG")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        anyFormatPicker.launch(MultiFormatAssetImporter.SUPPORTED_MIME_TYPES)
+                    }) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("SVG/Any")
+                    }
+                    OutlinedButton(onClick = {
+                        bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Photo")
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))

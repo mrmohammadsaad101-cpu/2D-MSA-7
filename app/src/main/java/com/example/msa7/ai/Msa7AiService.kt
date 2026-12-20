@@ -378,4 +378,15 @@ class Msa7AiService {
         if (text.isBlank()) throw IllegalStateException("AI returned an empty screenplay.")
         return text
     }
+
+    // 5. Real AI Connectivity Diagnostic Test
+    suspend fun testConnectivity(preferredModel: String = "gemini-4-hydrogen"): Result<String> = runCatching {
+        val model = textModel(preferredModel, ThinkingLevel.MINIMAL)
+        val resp = withTimeout(12_000L) {
+            model.generateContent("Reply with exactly: CONNECTED")
+        }
+        val txt = resp.text?.trim().orEmpty()
+        if (txt.isEmpty()) error("Empty response from Firebase AI Logic.")
+        "Connected to $preferredModel ($txt)"
+    }
 }
